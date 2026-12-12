@@ -1,0 +1,375 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { MEMORY_KINDS, type ImmichAsset, type MediaDTO, type MemoryKind } from '../../shared/api';
+import { api, ApiError } from '../api';
+import { AudioRecorder, canRecord, type Recording } from '../components/AudioRecorder';
+import { Icon } from '../components/Icon';
+import { ImmichPicker } from '../components/ImmichPicker';
+import { AudioPlayer, AuthedImage } from '../components/Media';
+import { ErrorNote, Page, Spinner } from '../components/Page';
+import { errorMessage, useI18n } from '../i18n';
+import { today } from '../lib/dates';
+import { invalidateTimeline } from './Timeline';
+
+// Media chosen in the form but not sent yet: everything is saved in one go.
+type Pending =
+  | { key: string; type: 'photo'; file: File; url: string }
+  | { key: string; type: 'audio'; blob: Blob; url: string; durationMs: number | undefined }
+  | { key: string; type: 'immich'; asset: ImmichAsset };
+
+let pendingCounter = 0;
+const nextKey = () => `p${++pendingCounter}`;
+
+/** Creates a memory in notebook `:id` (route /n/:id/new) or edits memory `:id` (route /m/:id/edit). */
+export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
+  const { id = '' } = useParams();
+  const { t } = useI18n();
+  const navigate = useNavigate();
+
+  const [notebookId, setNotebookId] = useState(mode === 'create' ? id : '');
+  const [ready, setReady] = useState(mode === 'create');
+  const [kind, setKind] = useState<MemoryKind>('moment');
+  const [occurredOn, setOccurredOn] = useState(today());
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [knownTags, setKnownTags] = useState<string[]>([]);
+  const [existing, setExisting] = useState<MediaDTO[]>([]);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [immichConnected, setImmichConnected] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const photoInput = useRef<HTMLInputElement | null>(null);
+  const audioInput = useRef<HTMLInputElement | null>(null);
+  const savedId = useRef<string | null>(mode === 'edit' ? id : null);
+
+  useEffect(() => {
+    if (mode !== 'edit') return;
+    api.memory(id).then(
+      (m) => {
+        setNotebookId(m.notebookId);
+        setKind(m.kind);
+        setOccurredOn(m.occurredOn);
+        setTitle(m.title);
+        setBody(m.body);
+        setTags(m.tags);
+        setExisting(m.media);
+        setReady(true);
+      },
+      (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')),
+    );
+  }, [mode, id, t]);
+
+  useEffect(() => {
+    if (!notebookId) return;
+    api.notebook(notebookId).then((nb) => setKnownTags(nb.tags.map((x) => x.tag)), () => {});
+  }, [notebookId]);
+
+  useEffect(() => {
+    api.immichStatus().then((s) => setImmichConnected(s.connected), () => {});
+  }, []);
+
+  // Local previews are released when the form goes away.
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  useEffect(
+    () => () => {
+      for (const p of pendingRef.current) if (p.type !== 'immich') URL.revokeObjectURL(p.url);
+    },
+    [],
+  );
+
+  const suggestions = useMemo(() => {
+    const taken = new Set(tags.map((x) => x.toLowerCase()));
+    const typed = tagInput.trim().toLowerCase();
+    return knownTags.filter((x) => !taken.has(x.toLowerCase()) && (!typed || x.toLowerCase().includes(typed))).slice(0, 8);
+  }, [knownTags, tags, tagInput]);
+
+  function addTag(raw: string) {
+    const tag = raw.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (tag && tags.length < 12 && !tags.some((x) => x.toLowerCase() === tag.toLowerCase())) setTags([...tags, tag]);
+    setTagInput('');
+  }
+
+  function addPhotos(files: FileList | null) {
+    if (!files) return;
+    setPending((prev) => [
+      ...prev,
+      ...[...files].map((file) => ({ key: nextKey(), type: 'photo' as const, file, url: URL.createObjectURL(file) })),
+    ]);
+  }
+
+  function addAudio(recording: Recording | File) {
+    const blob = recording instanceof File ? recording : recording.blob;
+    const durationMs = recording instanceof File ? undefined : recording.durationMs;
+    setPending((prev) => [...prev, { key: nextKey(), type: 'audio', blob, url: URL.createObjectURL(blob), durationMs }]);
+  }
+
+  function dropPending(key: string) {
+    setPending((prev) => {
+      const item = prev.find((p) => p.key === key);
+      if (item && item.type !== 'immich') URL.revokeObjectURL(item.url);
+      return prev.filter((p) => p.key !== key);
+    });
+  }
+
+  const keptMedia = existing.filter((m) => !removed.includes(m.id));
+  const isEmpty = !title.trim() && !body.trim() && keptMedia.length === 0 && pending.length === 0;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (isEmpty) {
+      setError(t('memory.emptyError'));
+      return;
+    }
+    setError(null);
+    setProgress(t('memory.saving'));
+    const input = { kind, title: title.trim(), body: body.trim(), occurredOn, tags: tagInput.trim() ? [...tags, tagInput.trim()] : tags };
+    try {
+      // If a first attempt created the memory and then failed on a file, a
+      // retry updates that memory instead of creating a second one.
+      const memory = savedId.current
+        ? await api.updateMemory(savedId.current, input)
+        : await api.createMemory(notebookId, input);
+      savedId.current = memory.id;
+      invalidateTimeline();
+
+      for (const mediaId of removed) await api.deleteMedia(mediaId);
+      setExisting((prev) => prev.filter((m) => !removed.includes(m.id)));
+      setRemoved([]);
+
+      const uploads = pending.filter((p) => p.type !== 'immich');
+      const links = pending.filter((p) => p.type === 'immich');
+      let done = 0;
+      for (const item of uploads) {
+        setProgress(t('memory.uploading', { done: ++done, total: uploads.length }));
+        if (item.type === 'photo') await api.uploadMedia(memory.id, item.file, 'photo');
+        else if (item.type === 'audio') await api.uploadMedia(memory.id, item.blob, 'audio', item.durationMs);
+        // Sent: a retry must not send it twice.
+        setPending((prev) => prev.filter((p) => p.key !== item.key));
+      }
+      if (links.length > 0) {
+        setProgress(t('memory.linking'));
+        await api.linkImmich(memory.id, links.map((l) => l.asset.id));
+        setPending((prev) => prev.filter((p) => p.type !== 'immich'));
+      }
+      navigate(`/m/${memory.id}`, { replace: true });
+    } catch (err) {
+      setProgress(null);
+      setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
+    }
+  }
+
+  const backTo = mode === 'edit' ? `/m/${id}` : `/n/${id}`;
+  if (!ready) {
+    return (
+      <Page title={t('memory.edit')} back={backTo}>
+        {error ? <ErrorNote>{error}</ErrorNote> : <Spinner />}
+      </Page>
+    );
+  }
+
+  const pendingAssetIds = pending.flatMap((p) => (p.type === 'immich' ? [p.asset.id] : []));
+
+  return (
+    <Page title={mode === 'create' ? t('memory.new') : t('memory.edit')} back={backTo}>
+      <form className="form editor" onSubmit={save}>
+        <div className="kind-picker" role="radiogroup" aria-label={t('memory.kind')}>
+          {MEMORY_KINDS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              aria-checked={kind === k}
+              className={`kind-option kind-${k} ${kind === k ? 'is-active' : ''}`}
+              onClick={() => setKind(k)}
+            >
+              <Icon name={k} size={20} />
+              <span>{t(`kind.${k}`)}</span>
+            </button>
+          ))}
+        </div>
+
+        <label className="field">
+          <span>{t('memory.date')}</span>
+          <input type="date" required max="9999-12-31" value={occurredOn} onChange={(e) => setOccurredOn(e.target.value)} />
+        </label>
+
+        <label className="field">
+          <span>{t('memory.title')}</span>
+          <input maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t(`memory.titlePlaceholder.${kind}`)} />
+        </label>
+
+        <label className="field">
+          <span>{kind === 'quote' ? t('memory.quoteLabel') : t('memory.body')}</span>
+          <textarea
+            rows={kind === 'quote' ? 3 : 5}
+            maxLength={20000}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder={t(`memory.bodyPlaceholder.${kind}`)}
+            className={kind === 'quote' ? 'is-quote' : ''}
+          />
+        </label>
+
+        <div className="field">
+          <span>{t('memory.media')}</span>
+          {(keptMedia.length > 0 || pending.length > 0) && (
+            <div className="editor-media">
+              <div className="editor-photos">
+                {keptMedia
+                  .filter((m) => m.kind === 'photo')
+                  .map((m) => (
+                    <div key={m.id} className="editor-photo">
+                      <AuthedImage path={`/media/${m.id}/thumb`} />
+                      <button type="button" className="remove" aria-label={t('common.remove')} onClick={() => setRemoved([...removed, m.id])}>
+                        <Icon name="close" size={14} />
+                      </button>
+                    </div>
+                  ))}
+                {pending.map((p) =>
+                  p.type === 'audio' ? null : (
+                    <div key={p.key} className="editor-photo">
+                      {p.type === 'photo' ? (
+                        <div className="authed-image is-loaded">
+                          <img src={p.url} alt="" />
+                        </div>
+                      ) : (
+                        <AuthedImage path={`/immich/assets/${p.asset.id}/thumbnail`} />
+                      )}
+                      <button type="button" className="remove" aria-label={t('common.remove')} onClick={() => dropPending(p.key)}>
+                        <Icon name="close" size={14} />
+                      </button>
+                    </div>
+                  ),
+                )}
+              </div>
+              {keptMedia
+                .filter((m) => m.kind === 'audio')
+                .map((m) => (
+                  <div key={m.id} className="editor-audio">
+                    <AudioPlayer src={{ path: `/media/${m.id}/audio` }} durationMs={m.durationMs} />
+                    <button type="button" className="icon-button" aria-label={t('common.remove')} onClick={() => setRemoved([...removed, m.id])}>
+                      <Icon name="trash" size={18} />
+                    </button>
+                  </div>
+                ))}
+              {pending.map((p) =>
+                p.type !== 'audio' ? null : (
+                  <div key={p.key} className="editor-audio">
+                    <AudioPlayer src={{ url: p.url }} durationMs={p.durationMs ?? null} />
+                    <button type="button" className="icon-button" aria-label={t('common.remove')} onClick={() => dropPending(p.key)}>
+                      <Icon name="trash" size={18} />
+                    </button>
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+          <div className="button-row">
+            <button type="button" className="button button-soft" onClick={() => photoInput.current?.click()}>
+              <Icon name="photo" size={18} /> {t('memory.addPhoto')}
+            </button>
+            {immichConnected && (
+              <button type="button" className="button button-soft" onClick={() => setPicking(true)}>
+                <Icon name="link" size={18} /> Immich
+              </button>
+            )}
+            {canRecord() ? (
+              <AudioRecorder onRecorded={addAudio} />
+            ) : (
+              <button type="button" className="button button-soft" onClick={() => audioInput.current?.click()}>
+                <Icon name="mic" size={18} /> {t('audio.import')}
+              </button>
+            )}
+          </div>
+          {!immichConnected && (
+            <span className="field-hint">
+              <Link to="/settings">{t('memory.connectImmich')}</Link>
+            </span>
+          )}
+          <input
+            ref={photoInput}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              addPhotos(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={audioInput}
+            type="file"
+            accept="audio/*"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) addAudio(file);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        <div className="field">
+          <span>{t('memory.tags')}</span>
+          <div className="tag-editor">
+            {tags.map((tag) => (
+              <button key={tag} type="button" className="tag tag-removable" onClick={() => setTags(tags.filter((x) => x !== tag))}>
+                {tag} <Icon name="close" size={12} />
+              </button>
+            ))}
+            <input
+              value={tagInput}
+              maxLength={40}
+              onChange={(e) => setTagInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault();
+                  addTag(tagInput);
+                } else if (e.key === 'Backspace' && !tagInput && tags.length > 0) {
+                  setTags(tags.slice(0, -1));
+                }
+              }}
+              onBlur={() => addTag(tagInput)}
+              placeholder={tags.length === 0 ? t('memory.tagsPlaceholder') : ''}
+              enterKeyHint="done"
+            />
+          </div>
+          {suggestions.length > 0 && (
+            <div className="chips">
+              {suggestions.map((tag) => (
+                <button key={tag} type="button" className="chip chip-tag" onMouseDown={(e) => e.preventDefault()} onClick={() => addTag(tag)}>
+                  <Icon name="plus" size={12} /> {tag}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {error && <ErrorNote>{error}</ErrorNote>}
+        <div className="editor-actions">
+          <button className="button button-primary button-block" disabled={progress !== null}>
+            {progress ?? t('common.save')}
+          </button>
+        </div>
+      </form>
+
+      {picking && (
+        <ImmichPicker
+          date={occurredOn}
+          selected={[...pendingAssetIds]}
+          onClose={() => setPicking(false)}
+          onPick={(assets) => {
+            setPending((prev) => [...prev, ...assets.map((asset) => ({ key: nextKey(), type: 'immich' as const, asset }))]);
+            setPicking(false);
+          }}
+        />
+      )}
+    </Page>
+  );
+}

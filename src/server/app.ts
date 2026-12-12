@@ -49,6 +49,13 @@ export function buildApi(ctx: AppContext): Hono<HonoEnv> {
     }),
   );
 
+  // API answers are personal: never cached by a proxy, never sniffed.
+  api.use('*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('cache-control')) c.res.headers.set('cache-control', 'no-store');
+    c.res.headers.set('x-content-type-options', 'nosniff');
+  });
+
   const smallBody = bodyLimit({ maxSize: JSON_LIMIT, onError: () => { throw new ApiError(413, 'too_large'); } });
   const uploadBody = bodyLimit({
     // Room for the multipart envelope around the file.

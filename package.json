@@ -34,6 +34,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
+    "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
@@ -41,6 +42,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
     "esbuild": "^0.28.2",
+    "jsdom": "^31.2.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
