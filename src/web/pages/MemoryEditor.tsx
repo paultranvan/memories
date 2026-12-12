@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { MEMORY_KINDS, type ImmichAsset, type MediaDTO, type MemoryKind } from '../../shared/api';
-import { api, ApiError } from '../api';
+import { api, ApiError, isNative } from '../api';
 import { AudioRecorder, canRecord, type Recording } from '../components/AudioRecorder';
 import { Icon } from '../components/Icon';
 import { ImmichPicker } from '../components/ImmichPicker';
@@ -16,6 +16,9 @@ type Pending =
   | { key: string; type: 'photo'; file: File; url: string }
   | { key: string; type: 'audio'; blob: Blob; url: string; durationMs: number | undefined }
   | { key: string; type: 'immich'; asset: ImmichAsset };
+
+// A camera button only makes sense on a phone or a tablet.
+const canTakePhoto = isNative || window.matchMedia?.('(pointer: coarse)').matches === true;
 
 let pendingCounter = 0;
 const nextKey = () => `p${++pendingCounter}`;
@@ -43,6 +46,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const photoInput = useRef<HTMLInputElement | null>(null);
+  const cameraInput = useRef<HTMLInputElement | null>(null);
   const audioInput = useRef<HTMLInputElement | null>(null);
   const savedId = useRef<string | null>(mode === 'edit' ? id : null);
 
@@ -270,6 +274,11 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             </div>
           )}
           <div className="button-row">
+            {canTakePhoto && (
+              <button type="button" className="button button-soft" onClick={() => cameraInput.current?.click()}>
+                <Icon name="camera" size={18} /> {t('memory.takePhoto')}
+              </button>
+            )}
             <button type="button" className="button button-soft" onClick={() => photoInput.current?.click()}>
               <Icon name="photo" size={18} /> {t('memory.addPhoto')}
             </button>
@@ -296,6 +305,18 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             type="file"
             accept="image/*"
             multiple
+            hidden
+            onChange={(e) => {
+              addPhotos(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {/* `capture` opens the camera app directly on a phone. */}
+          <input
+            ref={cameraInput}
+            type="file"
+            accept="image/*"
+            capture="environment"
             hidden
             onChange={(e) => {
               addPhotos(e.target.files);
