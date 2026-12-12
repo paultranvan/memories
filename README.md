@@ -44,13 +44,35 @@ editor offers to import an audio file instead.
 
 ```bash
 npm run android:sync                    # build the web app, copy it into android/
-cd android && ./gradlew assembleDebug   # needs JDK 21 and the Android SDK
+cd android && ./gradlew assembleDebug   # needs JDK 21 and the Android SDK (ANDROID_HOME)
 ```
 
 The app asks for the address of the server at first launch
 (`VITE_DEFAULT_SERVER` pre-fills it at build time). The server must be served
 over HTTPS: Android refuses clear-text traffic. CI builds a debug APK for every
 commit of `main`.
+
+The SDK needs `platform-tools`, `platforms;android-37.0` and
+`build-tools;36.0.0`; with the licences accepted, Gradle fetches what is missing.
+
+## Deployment
+
+The server binds to `127.0.0.1`; put it behind a reverse proxy that terminates
+TLS and lets uploads of `MAX_UPLOAD_MB` through.
+
+```bash
+npm ci --ignore-scripts && npm rebuild better-sqlite3
+npm run build
+npm prune --omit=dev --ignore-scripts
+NODE_ENV=production node dist/server/index.js   # reads the environment, or .env through `npm start`
+```
+
+What must be kept between releases is `DATA_DIR` and `APP_SECRET_KEY`. The key
+only encrypts the stored Immich API keys: if it is lost, users connect Immich
+again and nothing else is affected.
+
+Create the first account as soon as the server is reachable: it is the only one
+that needs no invitation.
 
 ## Immich
 
