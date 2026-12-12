@@ -51,6 +51,9 @@ jobs:
         env:
           VITE_DEFAULT_SERVER: ${{ vars.DEFAULT_SERVER }}
         run: npm run android:sync
+      # Keeps Gradle's downloads between runs: faster, and far fewer requests to
+      # Maven Central, which now and then answers 429 to the shared runners.
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build the debug APK
         working-directory: android
         run: ./gradlew assembleDebug
