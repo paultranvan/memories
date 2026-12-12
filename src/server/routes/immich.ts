@@ -1,0 +1,145 @@
+import { randomUUID } from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import type { ImmichStatus, MediaDTO } from '../../shared/api';
+import { requireMemory } from '../access';
+import { ApiError, type AppContext, type HonoEnv } from '../context';
+import { decryptSecret, encryptSecret } from '../crypto';
+import { ImmichClient, isUuid, normalizeBaseUrl } from '../immich';
+import { removeMediaFiles, storePhoto } from '../media-store';
+import { parse, parseJson } from '../validate';
+import { insertMedia, nextPosition } from './media';
+
+const uuid = z.string().refine(isUuid);
+const dateTime = z.iso.datetime({ offset: true });
+
+const connectionSchema = z.object({
+  baseUrl: z.string().min(1).max(500),
+  apiKey: z.string().trim().min(10).max(500),
+});
+
+const searchSchema = z.object({
+  takenAfter: dateTime.optional(),
+  takenBefore: dateTime.optional(),
+  personId: uuid.optional(),
+  query: z.string().max(200).optional(),
+  cursor: z.string().min(1).max(500).optional(),
+});
+
+const linkSchema = z.object({ assetIds: z.array(uuid).min(1).max(20) });
+
+function clientFor(ctx: AppContext, userId: string): ImmichClient {
+  const row = ctx.db.prepare('SELECT base_url, api_key_enc FROM immich_connections WHERE user_id = ?').get(userId) as
+    | { base_url: string; api_key_enc: string }
+    | undefined;
+  if (!row) throw new ApiError(409, 'immich_not_connected');
+  return new ImmichClient(row.base_url, decryptSecret(ctx.env.secretKey, row.api_key_enc), ctx.env.immichAllowPrivateHosts);
+}
+
+export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
+  const app = new Hono<HonoEnv>();
+
+  app.get('/immich/connection', (c) => {
+    const row = ctx.db.prepare('SELECT base_url FROM immich_connections WHERE user_id = ?').get(c.get('user').id) as
+      | { base_url: string }
+      | undefined;
+    return c.json({ connected: !!row, baseUrl: row?.base_url ?? null } satisfies ImmichStatus);
+  });
+
+  // The key is tried against the server before it is stored, and never sent back.
+  app.put('/immich/connection', async (c) => {
+    const input = await parseJson(c, connectionSchema);
+    const baseUrl = normalizeBaseUrl(input.baseUrl);
+    const client = new ImmichClient(baseUrl, input.apiKey, ctx.env.immichAllowPrivateHosts);
+    const missing = await client.missingPermissions();
+    if (missing.length > 0) throw new ApiError(400, 'immich_missing_permissions', { missing });
+    ctx.db
+      .prepare(
+        `INSERT INTO immich_connections (user_id, base_url, api_key_enc, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (user_id) DO UPDATE SET base_url = excluded.base_url,
+           api_key_enc = excluded.api_key_enc, updated_at = excluded.updated_at`,
+      )
+      .run(c.get('user').id, baseUrl, encryptSecret(ctx.env.secretKey, input.apiKey), Date.now());
+    return c.json({ connected: true, baseUrl } satisfies ImmichStatus);
+  });
+
+  app.delete('/immich/connection', (c) => {
+    ctx.db.prepare('DELETE FROM immich_connections WHERE user_id = ?').run(c.get('user').id);
+    return c.body(null, 204);
+  });
+
+  app.get('/immich/people', async (c) => c.json(await clientFor(ctx, c.get('user').id).people()));
+
+  app.post('/immich/search', async (c) => {
+    const input = await parseJson(c, searchSchema);
+    return c.json(await clientFor(ctx, c.get('user').id).search(input));
+  });
+
+  // Thumbnail of one of the user's own Immich photos, for the picker.
+  app.get('/immich/assets/:id/thumbnail', async (c) => {
+    const id = parse(uuid, c.req.param('id'));
+    const res = await clientFor(ctx, c.get('user').id).thumbnail(id, 'thumbnail');
+    return new Response(res.body, {
+      headers: {
+        'content-type': res.headers.get('content-type')!,
+        'cache-control': 'private, max-age=3600',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; sandbox",
+      },
+    });
+  });
+
+  // Links Immich photos to a memory. The preview is copied here so that every
+  // member sees it, even without an Immich account or when Immich is offline;
+  // the original stays in Immich.
+  app.post('/memories/:id/media/immich', async (c) => {
+    const user = c.get('user');
+    const memory = requireMemory(ctx, c.req.param('id'), user.id);
+    const input = await parseJson(c, linkSchema);
+    const client = clientFor(ctx, user.id);
+    const linked = new Set(
+      (
+        ctx.db
+          .prepare('SELECT immich_asset_id FROM media WHERE memory_id = ? AND immich_asset_id IS NOT NULL')
+          .all(memory.id) as { immich_asset_id: string }[]
+      ).map((r) => r.immich_asset_id),
+    );
+    const assetIds = [...new Set(input.assetIds.map((a) => a.toLowerCase()))].filter((a) => !linked.has(a));
+    let position = nextPosition(ctx, memory.id, assetIds.length);
+
+    const created: MediaDTO[] = [];
+    for (const assetId of assetIds) {
+      const asset = await client.asset(assetId);
+      if (asset.type !== 'IMAGE') throw new ApiError(415, 'unsupported_image');
+      const data = await client.thumbnailBytes(assetId, 'preview');
+      const id = randomUUID();
+      try {
+        const stored = await storePhoto(ctx.mediaDir, id, data, false);
+        created.push(
+          insertMedia(
+            ctx,
+            {
+              id,
+              memory_id: memory.id,
+              kind: 'photo',
+              source: 'immich',
+              ...stored,
+              duration_ms: null,
+              immich_asset_id: assetId,
+              immich_base_url: client.baseUrl,
+              taken_at: asset.takenAt,
+              position: position++,
+            },
+            user.id,
+          ),
+        );
+      } catch (err) {
+        await removeMediaFiles(ctx.mediaDir, id);
+        throw err;
+      }
+    }
+    return c.json(created, 201);
+  });
+
+  return app;
+}

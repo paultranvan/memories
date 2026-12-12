@@ -1,0 +1,137 @@
+// Types shared by the server and the web/Android client: the API contract.
+
+export const MEMORY_KINDS = ['first_time', 'quote', 'milestone', 'moment'] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+export const LOCALES = ['fr', 'en'] as const;
+export type Locale = (typeof LOCALES)[number];
+
+export type MediaKind = 'photo' | 'audio';
+export type MediaSource = 'upload' | 'immich';
+export type MemberRole = 'owner' | 'member';
+
+export interface ServerMeta {
+  name: 'memories';
+  version: string;
+  /** bootstrap: no account exists yet, the first one can be created freely. */
+  registration: 'open' | 'invite' | 'bootstrap';
+}
+
+export interface UserDTO {
+  id: string;
+  email: string;
+  displayName: string;
+  locale: Locale | null;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserDTO;
+}
+
+export interface NotebookSummary {
+  id: string;
+  name: string;
+  emoji: string | null;
+  role: MemberRole;
+  memberCount: number;
+  memoryCount: number;
+  lastOccurredOn: string | null;
+  coverMediaId: string | null;
+}
+
+export interface MemberDTO {
+  userId: string;
+  displayName: string;
+  role: MemberRole;
+  joinedAt: number;
+}
+
+export interface NotebookDetail extends NotebookSummary {
+  members: MemberDTO[];
+  tags: { tag: string; count: number }[];
+  kinds: Record<MemoryKind, number>;
+}
+
+export interface MediaDTO {
+  id: string;
+  kind: MediaKind;
+  source: MediaSource;
+  mime: string;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  /** Link to the photo in the Immich web app, when the photo comes from Immich. */
+  immichUrl: string | null;
+  takenAt: string | null;
+}
+
+export interface MemoryDTO {
+  id: string;
+  notebookId: string;
+  kind: MemoryKind;
+  title: string;
+  body: string;
+  /** Calendar date of the moment, YYYY-MM-DD. */
+  occurredOn: string;
+  tags: string[];
+  media: MediaDTO[];
+  author: { id: string; displayName: string };
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryInput {
+  kind: MemoryKind;
+  title?: string;
+  body?: string;
+  occurredOn: string;
+  tags?: string[];
+}
+
+export interface MemoryPage {
+  items: MemoryDTO[];
+  nextCursor: string | null;
+}
+
+export interface OnThisDayItem {
+  memory: MemoryDTO;
+  notebookName: string;
+  yearsAgo: number;
+}
+
+export interface InviteCreated {
+  token: string;
+  expiresAt: number;
+}
+
+export interface InviteInfo {
+  notebookName: string;
+  inviterName: string;
+  expiresAt: number;
+}
+
+export interface ImmichStatus {
+  connected: boolean;
+  baseUrl: string | null;
+}
+
+export interface ImmichAsset {
+  id: string;
+  takenAt: string | null;
+}
+
+export interface ImmichPerson {
+  id: string;
+  name: string;
+}
+
+export interface ImmichSearchResult {
+  items: ImmichAsset[];
+  nextPage: string | null;
+}
+
+export interface ApiErrorBody {
+  error: string;
+  details?: unknown;
+}
