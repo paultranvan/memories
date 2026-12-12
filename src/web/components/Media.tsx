@@ -118,7 +118,14 @@ export function AudioPlayer({ src, durationMs }: { src: { path: string } | { url
   }
 
   return (
-    <div className={`audio-player ${failed ? 'is-failed' : ''}`} onClick={(e) => e.stopPropagation()}>
+    <div
+      className={`audio-player ${failed ? 'is-failed' : ''}`}
+      // Inside a memory card the player sits in a link: playing must not open the memory.
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      }}
+    >
       <button type="button" className="audio-button" onClick={toggle} aria-label={playing ? t('audio.pause') : t('audio.play')}>
         <PlayIcon playing={playing} />
       </button>

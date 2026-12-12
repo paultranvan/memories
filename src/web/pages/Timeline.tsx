@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigationType, useParams } from 'react-router';
 import { MEMORY_KINDS, type MemoryDTO, type MemoryKind, type NotebookDetail } from '../../shared/api';
 import { api, ApiError } from '../api';
 import { Icon } from '../components/Icon';
@@ -15,7 +15,7 @@ interface Filters {
 }
 
 // What the timeline showed when it was left, so that coming back from a memory
-// lands at the same place. Any change to a memory drops it.
+// lands at the same place. Any change made on this device drops it.
 interface Snapshot {
   notebookId: string;
   filters: Filters;
@@ -34,7 +34,9 @@ const NO_FILTERS: Filters = { kind: '', tag: '', q: '' };
 export function Timeline() {
   const { id = '' } = useParams();
   const { t, locale } = useI18n();
-  const restored = snapshot?.notebookId === id ? snapshot : null;
+  // Only a step back in history restores the list; opening the notebook afresh reloads it.
+  const cameBack = useNavigationType() === 'POP';
+  const restored = cameBack && snapshot?.notebookId === id ? snapshot : null;
   const [notebook, setNotebook] = useState<NotebookDetail | null>(null);
   const [filters, setFilters] = useState<Filters>(restored?.filters ?? NO_FILTERS);
   const [search, setSearch] = useState(restored?.filters.q ?? '');

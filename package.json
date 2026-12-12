@@ -17,7 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.json",
-    "android:sync": "vite build && cap sync android"
+    "android:sync": "vite build && cap sync android",
+    "seed:demo": "node scripts/seed-demo.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
