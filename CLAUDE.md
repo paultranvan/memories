@@ -25,14 +25,19 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
   by both sides. Change it first when an endpoint changes.
 - `src/server/`: Hono app.
   - `app.ts` builds the context (`AppContext`: env, db, media folder, login
-    limiter) and mounts the routes. Public routes are registered before
-    `requireAuth`; everything after it needs a session.
+    limiters) and mounts the routes. Public routes are registered before
+    `requireAuth`; everything after it needs a session. Only small bodies are
+    accepted before it; the upload route sets its own limit after the checks.
   - `routes/`: `auth`, `notebooks` (members, invitations), `memories`
     (timeline, search, on-this-day), `media` (uploads, file serving), `immich`.
   - `access.ts`: every access check. A non-member gets 404, never 403.
   - `migrations.ts`: SQL migrations as strings, applied at startup. Never edit
     a shipped migration; add one.
-  - `immich.ts`: Immich client and the private-address guard.
+  - `immich.ts`: Immich client and the private-address guard. The Immich
+    server is user-chosen and untrusted: answers are size-limited and parsed
+    with zod; the address is checked in the connection's own DNS lookup.
+  - `login-limiter.ts`, `client-address.ts`: attempts are counted per client
+    address (from `X-Forwarded-For` behind a local proxy), per account and both.
   - `media-store.ts`: files on disk, thumbnails and previews with sharp.
 - `src/web/`: React client, hash router, hand-written CSS (`styles.css`).
   - `api.ts`: fetch client; the session token is a bearer header, so protected

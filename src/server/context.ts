@@ -1,13 +1,14 @@
 import type { Db } from './db';
 import type { Env } from './env';
-import type { LoginLimiter } from './login-limiter';
+import type { RateLimiter } from './login-limiter';
 import type { Locale } from '../shared/api';
 
 export interface AppContext {
   env: Env;
   db: Db;
   mediaDir: string;
-  loginLimiter: LoginLimiter;
+  loginLimiter: RateLimiter;
+  registerLimiter: RateLimiter;
   version: string;
 }
 

@@ -18,6 +18,10 @@ import { parseJson } from '../validate';
 
 const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 
+// An invitation token travels in the body, never in the path: paths end up in
+// the access log of the server and of any proxy in front of it.
+const inviteTokenSchema = z.object({ token: z.string().min(20).max(200) });
+
 const notebookSchema = z.object({
   name: z.string().trim().min(1).max(80),
   emoji: z.string().trim().max(16).nullable().optional(),
@@ -89,14 +93,15 @@ function notebookDetail(ctx: AppContext, notebookId: string, userId: string): No
 /** Invitation lookup: public, the token is the secret. */
 export function publicInviteRoutes(ctx: AppContext): Hono<HonoEnv> {
   const app = new Hono<HonoEnv>();
-  app.get('/invites/:token', (c) => {
+  app.post('/invites/lookup', async (c) => {
+    const { token } = await parseJson(c, inviteTokenSchema);
     const row = ctx.db
       .prepare(
         `SELECT n.name AS notebook_name, u.display_name AS inviter_name, i.expires_at
          FROM invites i JOIN notebooks n ON n.id = i.notebook_id JOIN users u ON u.id = i.created_by
          WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ?`,
       )
-      .get(hashToken(c.req.param('token')), Date.now()) as
+      .get(hashToken(token), Date.now()) as
       | { notebook_name: string; inviter_name: string; expires_at: number }
       | undefined;
     if (!row) throw new ApiError(404, 'invite_invalid');
@@ -190,9 +195,9 @@ export function notebookRoutes(ctx: AppContext): Hono<HonoEnv> {
     return c.json(body, 201);
   });
 
-  app.post('/invites/:token/accept', (c) => {
+  app.post('/invites/accept', async (c) => {
     const user = c.get('user');
-    const hash = hashToken(c.req.param('token'));
+    const hash = hashToken((await parseJson(c, inviteTokenSchema)).token);
     const now = Date.now();
     const notebookId = ctx.db.transaction(() => {
       const invite = ctx.db

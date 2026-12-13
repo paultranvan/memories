@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "concurrently -n srv,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "tsx watch --env-file-if-exists=.env src/server/index.ts",
+    "dev:server": "NODE_ENV=development tsx watch --env-file-if-exists=.env src/server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build",

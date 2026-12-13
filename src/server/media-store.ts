@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp, { type OutputInfo } from 'sharp';
 import { ApiError } from './context';
+import { Semaphore } from './semaphore';
 
 // Files of one media item live in `<mediaDir>/<mediaId>/`:
 //   photo: thumb.webp, preview.webp and, for an upload, original.<ext>
@@ -13,6 +14,19 @@ export type Variant = (typeof VARIANTS)[number];
 
 const THUMB_PX = 480;
 const PREVIEW_PX = 2048;
+
+// A small file can declare enormous dimensions, and decoding costs memory in
+// proportion to the pixels, not to the bytes. 60 megapixels covers the 50 MP
+// sensors of phones, which produce JPEG; the other formats, costlier to decode
+// and never that large in practice, get half. (sharp's own default, 268 MP,
+// would cost over a gigabyte.) Measured peaks at these limits: about 300 MB
+// for a progressive JPEG, 390 MB for an interlaced 16-bit PNG.
+const MAX_PIXELS = 60_000_000;
+const MAX_PIXELS_NOT_JPEG = 30_000_000;
+const DECODE_TIMEOUT_S = 30;
+// One image is decoded at a time: the peak memory of the server is then that
+// of a single image, however many uploads arrive together.
+const decoding = new Semaphore(1);
 
 const IMAGE_FORMATS: Record<string, { mime: string; ext: string }> = {
   jpeg: { mime: 'image/jpeg', ext: 'jpg' },
@@ -106,20 +120,26 @@ export async function storePhoto(
   let thumb: Buffer;
   let preview: { data: Buffer; info: OutputInfo };
   try {
-    const meta = await sharp(data).metadata();
+    // Reads the header only; refuses on the declared size before any decoding.
+    const meta = await sharp(data, { limitInputPixels: MAX_PIXELS }).metadata();
     format = meta.format ? IMAGE_FORMATS[meta.format] : undefined;
     if (!format) throw new Error(`unsupported format ${meta.format}`);
-    const base = sharp(data, { animated: false }).rotate();
-    preview = await base
-      .clone()
-      .resize(PREVIEW_PX, PREVIEW_PX, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toBuffer({ resolveWithObject: true });
-    thumb = await base
-      .clone()
-      .resize(THUMB_PX, THUMB_PX, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 72 })
-      .toBuffer();
+    const limit = meta.format === 'jpeg' ? MAX_PIXELS : MAX_PIXELS_NOT_JPEG;
+    if ((meta.width ?? 0) * (meta.height ?? 0) > limit) throw new Error('too many pixels');
+    [preview, thumb] = await decoding.run(async () => {
+      const large = await sharp(data, { animated: false, limitInputPixels: MAX_PIXELS })
+        .rotate()
+        .resize(PREVIEW_PX, PREVIEW_PX, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .timeout({ seconds: DECODE_TIMEOUT_S })
+        .toBuffer({ resolveWithObject: true });
+      // The thumbnail comes from the preview: the original is decoded once.
+      const small = await sharp(large.data)
+        .resize(THUMB_PX, THUMB_PX, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 72 })
+        .toBuffer();
+      return [large, small] as const;
+    });
   } catch {
     throw new ApiError(415, 'unsupported_image');
   }

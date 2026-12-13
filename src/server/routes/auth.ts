@@ -3,8 +3,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { LOCALES, type AuthResponse, type ServerMeta, type UserDTO } from '../../shared/api';
 import { createSession } from '../auth';
+import { clientAddress } from '../client-address';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
 import { DUMMY_PASSWORD_HASH, hashPassword, hashToken, verifyPassword } from '../crypto';
+import { loginLimits, registerLimits } from '../login-limiter';
 import { parseJson } from '../validate';
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(200));
@@ -45,29 +47,36 @@ export function publicAuthRoutes(ctx: AppContext): Hono<HonoEnv> {
 
   app.post('/auth/register', async (c) => {
     const input = await parseJson(c, registerSchema);
-    const open = userCount(ctx) === 0 || ctx.env.registration === 'open';
     const inviteHash = input.inviteToken ? hashToken(input.inviteToken) : null;
-    if (!open) {
-      // Checked before the (deliberately slow) password hash, and again in the transaction.
-      if (!inviteHash) throw new ApiError(403, 'invite_required');
-      const valid = ctx.db
-        .prepare('SELECT 1 FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?')
-        .get(inviteHash, Date.now());
-      if (!valid) throw new ApiError(403, 'invite_invalid');
-    }
+    const now = Date.now();
+    const findInvite = (): string | null => {
+      if (!inviteHash) return null;
+      const invite = ctx.db
+        .prepare('SELECT notebook_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?')
+        .get(inviteHash, now) as { notebook_id: string } | undefined;
+      return invite?.notebook_id ?? null;
+    };
+    // Whether this account may be created, and the notebook it joins. Checked
+    // before the (deliberately slow) password hash, and again in the
+    // transaction: the server may have got its first account in between.
+    const admit = (): string | null => {
+      const notebookId = findInvite();
+      if (userCount(ctx) === 0) {
+        const only = ctx.env.firstAccountEmail;
+        if (only && input.email !== only) throw new ApiError(403, 'invite_required');
+        return notebookId;
+      }
+      if (ctx.env.registration === 'open' || notebookId) return notebookId;
+      throw new ApiError(403, inviteHash ? 'invite_invalid' : 'invite_required');
+    };
+    admit();
 
+    const limits = registerLimits(clientAddress(c));
+    if (!ctx.registerLimiter.tryReserve(limits)) throw new ApiError(429, 'too_many_attempts');
     const passwordHash = await hashPassword(input.password);
     const id = randomUUID();
-    const now = Date.now();
     ctx.db.transaction(() => {
-      let notebookId: string | null = null;
-      if (inviteHash) {
-        const invite = ctx.db
-          .prepare('SELECT notebook_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?')
-          .get(inviteHash, now) as { notebook_id: string } | undefined;
-        if (invite) notebookId = invite.notebook_id;
-        else if (!open) throw new ApiError(403, 'invite_invalid');
-      }
+      const notebookId = admit();
       if (ctx.db.prepare('SELECT 1 FROM users WHERE email = ?').get(input.email)) {
         throw new ApiError(409, 'email_taken');
       }
@@ -89,7 +98,8 @@ export function publicAuthRoutes(ctx: AppContext): Hono<HonoEnv> {
 
   app.post('/auth/login', async (c) => {
     const input = await parseJson(c, loginSchema);
-    if (!ctx.loginLimiter.tryReserve(input.email)) throw new ApiError(429, 'too_many_attempts');
+    const limits = loginLimits(input.email, clientAddress(c));
+    if (!ctx.loginLimiter.tryReserve(limits)) throw new ApiError(429, 'too_many_attempts');
     const row = ctx.db
       .prepare('SELECT id, email, display_name, password_hash, locale FROM users WHERE email = ?')
       .get(input.email) as
@@ -97,7 +107,7 @@ export function publicAuthRoutes(ctx: AppContext): Hono<HonoEnv> {
       | undefined;
     const ok = await verifyPassword(input.password, row?.password_hash ?? DUMMY_PASSWORD_HASH);
     if (!row || !ok) throw new ApiError(401, 'invalid_credentials');
-    ctx.loginLimiter.release(input.email);
+    ctx.loginLimiter.release(limits);
     const body: AuthResponse = {
       token: createSession(ctx, row.id),
       user: { id: row.id, email: row.email, displayName: row.display_name, locale: row.locale },
@@ -134,12 +144,13 @@ export function accountRoutes(ctx: AppContext): Hono<HonoEnv> {
   app.post('/me/password', async (c) => {
     const input = await parseJson(c, passwordSchema);
     const user = c.get('user');
-    if (!ctx.loginLimiter.tryReserve(user.email)) throw new ApiError(429, 'too_many_attempts');
+    const limits = loginLimits(user.email, clientAddress(c));
+    if (!ctx.loginLimiter.tryReserve(limits)) throw new ApiError(429, 'too_many_attempts');
     const row = ctx.db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id) as { password_hash: string };
     if (!(await verifyPassword(input.currentPassword, row.password_hash))) {
       throw new ApiError(403, 'invalid_credentials');
     }
-    ctx.loginLimiter.release(user.email);
+    ctx.loginLimiter.release(limits);
     const hash = await hashPassword(input.newPassword);
     ctx.db.transaction(() => {
       ctx.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);

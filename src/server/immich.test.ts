@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
@@ -11,11 +12,14 @@ const KEY = 'immich-test-key-0123456789';
 const ASSET = '11111111-1111-4111-8111-111111111111';
 const VIDEO = '22222222-2222-4222-8222-222222222222';
 const PERSON = '33333333-3333-4333-8333-333333333333';
+const ODD = '44444444-4444-4444-8444-444444444444';
 
 let immich: Server;
 let immichUrl: string;
 let permissions: string[];
 let lastSearch: { path: string; body: any } | null;
+// What a hostile or broken server would answer, when set.
+let hostile: 'huge-json' | 'compressed' | 'odd-people' | null;
 let jpeg: Buffer;
 
 beforeAll(async () => {
@@ -32,6 +36,12 @@ beforeAll(async () => {
       const url = new URL(req.url!, 'http://x');
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
       if (url.pathname === '/api/api-keys/me') return json(200, { id: 'k', name: 'memories', permissions });
+      if (hostile === 'huge-json') return json(200, { people: [], padding: 'x'.repeat(9 * 1024 * 1024) });
+      if (hostile === 'compressed') {
+        res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
+        return res.end(gzipSync(JSON.stringify({ people: [] })));
+      }
+      if (hostile === 'odd-people') return json(200, { people: 'nobody' });
       if (url.pathname === '/api/people') {
         return json(200, { people: [{ id: PERSON, name: 'Lou' }, { id: 'x', name: '' }], total: 2, hidden: 0 });
       }
@@ -49,9 +59,22 @@ beforeAll(async () => {
         return json(200, { id: ASSET, type: 'IMAGE', localDateTime: '2026-06-01T10:30:00.000Z' });
       }
       if (url.pathname === `/api/assets/${VIDEO}`) return json(200, { id: VIDEO, type: 'VIDEO' });
-      if (url.pathname === `/api/assets/${ASSET}/thumbnail`) {
+      if (url.pathname === `/api/assets/${ODD}`) {
+        return json(200, { id: ODD, type: 'IMAGE', localDateTime: 'x'.repeat(200_000), fileCreatedAt: { not: 'a date' } });
+      }
+      if (url.pathname === `/api/assets/${ASSET}/thumbnail` || (url.pathname === `/api/assets/${ODD}/thumbnail` && url.searchParams.get('size') === 'preview')) {
         res.writeHead(200, { 'content-type': 'image/jpeg' });
         return res.end(jpeg);
+      }
+      if (url.pathname === `/api/assets/${ODD}/thumbnail`) {
+        res.writeHead(200, { 'content-type': 'image/svg+xml' });
+        return res.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      }
+      if (url.pathname === `/api/assets/${VIDEO}/thumbnail`) {
+        // Says it is an image, then never stops (no declared length).
+        res.writeHead(200, { 'content-type': 'image/jpeg' });
+        for (let i = 0; i < 7; i++) res.write(Buffer.alloc(1024 * 1024));
+        return res.end();
       }
       return json(404, { message: 'Not found' });
     });
@@ -66,6 +89,7 @@ beforeEach(() => {
   t = createTestApp({ immichAllowPrivateHosts: true });
   permissions = ['asset.read', 'asset.view', 'person.read'];
   lastSearch = null;
+  hostile = null;
 });
 afterEach(() => t.close());
 
@@ -107,10 +131,53 @@ describe('immich connection', () => {
     t.close();
     t = createTestApp({ immichAllowPrivateHosts: false });
     const { token } = await t.register('alex');
-    const res = await connect(token);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'immich_private_host' });
+    const port = new URL(immichUrl).port;
+    // Written as an address, and as a name that resolves to one.
+    for (const url of [`https://127.0.0.1:${port}`, `https://[::1]:${port}`, `https://localhost:${port}`]) {
+      const res = await connect(token, KEY, url);
+      expect(res.status, url).toBe(400);
+      expect(await res.json(), url).toEqual({ error: 'immich_private_host' });
+    }
+    // Plain HTTP would carry the key in the clear.
+    const clear = await connect(token, KEY, 'http://photos.example.org');
+    expect(await clear.json()).toEqual({ error: 'immich_invalid_url' });
     expect((await connect(token, KEY, 'file:///etc/passwd')).status).toBe(400);
+  });
+
+  it('does not trust what the server answers', async () => {
+    const { token } = await t.register('alex');
+    await connect(token);
+    const people = () => t.call('GET', '/api/immich/people', { token });
+    for (const mode of ['huge-json', 'compressed', 'odd-people'] as const) {
+      hostile = mode;
+      const res = await people();
+      expect(res.status, mode).toBe(502);
+      expect(await res.json(), mode).toEqual({ error: 'immich_error' });
+    }
+    hostile = null;
+    expect((await people()).status).toBe(200);
+
+    // A thumbnail that is not a plain image, or that never ends.
+    expect((await t.call('GET', `/api/immich/assets/${ODD}/thumbnail`, { token })).status).toBe(502);
+    expect((await t.call('GET', `/api/immich/assets/${VIDEO}/thumbnail`, { token })).status).toBe(502);
+
+    // A date that is not one is dropped, not stored for every member to load.
+    const nb = (await (await t.call('POST', '/api/notebooks', { token, body: { name: 'Lou' } })).json()) as NotebookDetail;
+    const m = (await (
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, { token, body: { kind: 'moment', occurredOn: '2026-06-01' } })
+    ).json()) as MemoryDTO;
+    const linked = await t.call('POST', `/api/memories/${m.id}/media/immich`, { token, body: { assetIds: [ODD] } });
+    expect(linked.status).toBe(201);
+    expect(((await linked.json()) as MediaDTO[])[0]!.takenAt).toBeNull();
+  });
+
+  it('asks for the key again when it can no longer be decrypted', async () => {
+    const { token } = await t.register('alex');
+    await connect(token);
+    t.ctx.env.secretKey = Buffer.alloc(32, 7);
+    const res = await t.call('GET', '/api/immich/people', { token });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'immich_not_connected' });
   });
 });
 
@@ -158,7 +225,7 @@ describe('immich photos', () => {
     await connect(alex.token);
     const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as NotebookDetail;
     const invite = (await (await t.call('POST', `/api/notebooks/${nb.id}/invites`, { token: alex.token })).json()) as InviteCreated;
-    await t.call('POST', `/api/invites/${invite.token}/accept`, { token: sam.token });
+    await t.call('POST', '/api/invites/accept', { token: sam.token, body: { token: invite.token } });
     const m = (await (
       await t.call('POST', `/api/notebooks/${nb.id}/memories`, { token: alex.token, body: { kind: 'moment', occurredOn: '2026-06-01' } })
     ).json()) as MemoryDTO;
@@ -200,6 +267,8 @@ describe('immich helpers', () => {
   it('normalises the server address', () => {
     expect(normalizeBaseUrl(' https://immich.example.org/ ')).toBe('https://immich.example.org');
     expect(normalizeBaseUrl('https://example.org/immich/api')).toBe('https://example.org/immich');
+    expect(() => normalizeBaseUrl('http://nas.lan:2283')).toThrow();
+    expect(normalizeBaseUrl('http://nas.lan:2283', true)).toBe('http://nas.lan:2283');
     expect(() => normalizeBaseUrl('ftp://example.org')).toThrow();
     expect(() => normalizeBaseUrl('https://user:pw@example.org')).toThrow();
     expect(() => normalizeBaseUrl('example')).toThrow();

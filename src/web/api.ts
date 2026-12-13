@@ -142,9 +142,8 @@ export const api = {
   deleteNotebook: (id: string) => json<void>('DELETE', `/notebooks/${id}`),
   removeMember: (id: string, userId: string) => json<void>('DELETE', `/notebooks/${id}/members/${userId}`),
   createInvite: (id: string) => json<InviteCreated>('POST', `/notebooks/${id}/invites`),
-  inviteInfo: (inviteToken: string) => json<InviteInfo>('GET', `/invites/${encodeURIComponent(inviteToken)}`, undefined, false),
-  acceptInvite: (inviteToken: string) =>
-    json<{ notebookId: string }>('POST', `/invites/${encodeURIComponent(inviteToken)}/accept`),
+  inviteInfo: (inviteToken: string) => json<InviteInfo>('POST', '/invites/lookup', { token: inviteToken }, false),
+  acceptInvite: (inviteToken: string) => json<{ notebookId: string }>('POST', '/invites/accept', { token: inviteToken }),
 
   memories: (notebookId: string, filters: MemoryFilters) => {
     const query = new URLSearchParams();

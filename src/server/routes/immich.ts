@@ -33,7 +33,14 @@ function clientFor(ctx: AppContext, userId: string): ImmichClient {
     | { base_url: string; api_key_enc: string }
     | undefined;
   if (!row) throw new ApiError(409, 'immich_not_connected');
-  return new ImmichClient(row.base_url, decryptSecret(ctx.env.secretKey, row.api_key_enc), ctx.env.immichAllowPrivateHosts);
+  let apiKey: string;
+  try {
+    apiKey = decryptSecret(ctx.env.secretKey, row.api_key_enc);
+  } catch {
+    // APP_SECRET_KEY changed since the key was stored: it has to be entered again.
+    throw new ApiError(409, 'immich_not_connected');
+  }
+  return new ImmichClient(row.base_url, apiKey, ctx.env.immichAllowPrivateHosts);
 }
 
 export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
@@ -49,7 +56,7 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
   // The key is tried against the server before it is stored, and never sent back.
   app.put('/immich/connection', async (c) => {
     const input = await parseJson(c, connectionSchema);
-    const baseUrl = normalizeBaseUrl(input.baseUrl);
+    const baseUrl = normalizeBaseUrl(input.baseUrl, ctx.env.immichAllowPrivateHosts);
     const client = new ImmichClient(baseUrl, input.apiKey, ctx.env.immichAllowPrivateHosts);
     const missing = await client.missingPermissions();
     if (missing.length > 0) throw new ApiError(400, 'immich_missing_permissions', { missing });
@@ -78,10 +85,11 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
   // Thumbnail of one of the user's own Immich photos, for the picker.
   app.get('/immich/assets/:id/thumbnail', async (c) => {
     const id = parse(uuid, c.req.param('id'));
-    const res = await clientFor(ctx, c.get('user').id).thumbnail(id, 'thumbnail');
-    return new Response(res.body, {
+    const image = await clientFor(ctx, c.get('user').id).thumbnail(id, 'thumbnail');
+    return new Response(new Uint8Array(image.data), {
       headers: {
-        'content-type': res.headers.get('content-type')!,
+        'content-type': image.contentType,
+        'content-length': String(image.data.length),
         'cache-control': 'private, max-age=3600',
         'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; sandbox",
@@ -111,7 +119,7 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
     for (const assetId of assetIds) {
       const asset = await client.asset(assetId);
       if (asset.type !== 'IMAGE') throw new ApiError(415, 'unsupported_image');
-      const data = await client.thumbnailBytes(assetId, 'preview');
+      const { data } = await client.thumbnail(assetId, 'preview');
       const id = randomUUID();
       try {
         const stored = await storePhoto(ctx.mediaDir, id, data, false);

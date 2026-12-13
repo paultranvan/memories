@@ -1,6 +1,10 @@
+import { crc32 } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import type { InviteCreated, MediaDTO, MemoryDTO, MemoryPage, NotebookDetail, NotebookSummary, OnThisDayItem } from '../shared/api';
+import { addressKey } from './client-address';
+import { loginLimits, RateLimiter } from './login-limiter';
+import { loadEnv } from './env';
 import { createTestApp, type TestApp } from './test-helpers';
 
 let t: TestApp;
@@ -68,10 +72,37 @@ describe('accounts', () => {
 
   it('rejects a wrong password and throttles repeated failures', async () => {
     await t.register('alex');
-    const attempt = () =>
-      t.call('POST', '/api/auth/login', { body: { email: 'alex@example.test', password: 'wrong-password' } });
+    const attempt = (password = 'wrong-password') =>
+      t.call('POST', '/api/auth/login', { body: { email: 'alex@example.test', password } });
     for (let i = 0; i < 5; i++) expect((await attempt()).status).toBe(401);
     expect((await attempt()).status).toBe(429);
+    expect((await attempt('password-alex')).status).toBe(429);
+  });
+
+  it('does not let one address lock an account out for everybody', () => {
+    let now = 0;
+    const limiter = new RateLimiter({ global: 200, windowMs: 1000, now: () => now });
+    const from = (client: string, email = 'alex@example.test') => limiter.tryReserve(loginLimits(email, client));
+    for (let i = 0; i < 5; i++) expect(from('203.0.113.9')).toBe(true);
+    expect(from('203.0.113.9')).toBe(false);
+    // The owner, elsewhere, still gets in; a success gives its attempt back.
+    expect(from('198.51.100.7')).toBe(true);
+    limiter.release(loginLimits('alex@example.test', '198.51.100.7'));
+    // The same address cannot move on to many other accounts either.
+    for (let i = 0; i < 5; i++) expect(from('203.0.113.9', `other${i}@example.test`)).toBe(true);
+    expect(from('203.0.113.9', 'one-more@example.test')).toBe(false);
+    // Refused attempts leave nothing behind, and the window passes.
+    for (let i = 0; i < 1000; i++) from('203.0.113.9', `spray${i}@example.test`);
+    expect((limiter as unknown as { byKey: Map<string, unknown> }).byKey.size).toBeLessThan(20);
+    now = 2000;
+    expect(from('203.0.113.9')).toBe(true);
+  });
+
+  it('counts an IPv6 network as one client', () => {
+    expect(addressKey('2001:db8:1:2:aaaa::1')).toBe(addressKey('2001:db8:1:2::ffff'));
+    expect(addressKey('2001:db8:1:2::1')).not.toBe(addressKey('2001:db8:1:3::1'));
+    expect(addressKey('::ffff:203.0.113.9')).toBe('203.0.113.9');
+    expect(addressKey('203.0.113.9')).toBe('203.0.113.9');
   });
 
   it('refuses a duplicate email and requests without a session', async () => {
@@ -98,6 +129,15 @@ describe('accounts', () => {
   });
 });
 
+describe('environment', () => {
+  it('never falls back to the public development key by omission', () => {
+    expect(() => loadEnv({})).toThrow(/APP_SECRET_KEY/);
+    expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/APP_SECRET_KEY/);
+    expect(loadEnv({ APP_SECRET_KEY: 'ab'.repeat(32) }).nodeEnv).toBe('production');
+    expect(loadEnv({ NODE_ENV: 'development' }).secretKey).toHaveLength(32);
+  });
+});
+
 describe('registration by invitation', () => {
   beforeEach(() => {
     t.close();
@@ -120,7 +160,7 @@ describe('registration by invitation', () => {
       await t.call('POST', `/api/notebooks/${nb.id}/invites`, { token: alex.token })
     ).json()) as InviteCreated;
 
-    const info = await t.call('GET', `/api/invites/${invite.token}`);
+    const info = await t.call('POST', '/api/invites/lookup', { body: { token: invite.token } });
     expect(await info.json()).toMatchObject({ notebookName: 'Lou', inviterName: 'alex' });
 
     const sam = await t.register('sam', invite.token);
@@ -129,11 +169,41 @@ describe('registration by invitation', () => {
     expect(mine[0]!.role).toBe('member');
 
     // The invitation worked once only.
-    expect((await t.call('GET', `/api/invites/${invite.token}`)).status).toBe(404);
+    expect((await t.call('POST', '/api/invites/lookup', { body: { token: invite.token } })).status).toBe(404);
     const reuse = await t.call('POST', '/api/auth/register', {
       body: { email: 'eve@example.test', password: 'password-eve', displayName: 'Eve', inviteToken: invite.token },
     });
     expect(reuse.status).toBe(403);
+  });
+
+  it('gives the free first account to one person only, even when two ask at once', async () => {
+    const ask = (name: string) =>
+      t.call('POST', '/api/auth/register', {
+        body: { email: `${name}@example.test`, password: `password-${name}`, displayName: name },
+      });
+    const statuses = (await Promise.all([ask('alex'), ask('eve')])).map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 403]);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM users').get()).toEqual({ n: 1 });
+  });
+
+  it('can reserve the first account for one email', async () => {
+    t.close();
+    t = createTestApp({ registration: 'invite', firstAccountEmail: 'alex@example.test' });
+    const eve = await t.call('POST', '/api/auth/register', {
+      body: { email: 'eve@example.test', password: 'password-eve', displayName: 'Eve' },
+    });
+    expect(eve.status).toBe(403);
+    await t.register('alex');
+  });
+
+  it('limits how many accounts one address creates', async () => {
+    t.close();
+    t = createTestApp({ registration: 'open' });
+    for (let i = 0; i < 5; i++) await t.register(`user${i}`);
+    const sixth = await t.call('POST', '/api/auth/register', {
+      body: { email: 'user6@example.test', password: 'password-user6', displayName: 'Six' },
+    });
+    expect(sixth.status).toBe(429);
   });
 });
 
@@ -169,9 +239,9 @@ describe('notebooks and sharing', () => {
     ).json()) as InviteCreated;
 
     // Opening one's own invitation does not consume it.
-    expect((await t.call('POST', `/api/invites/${invite.token}/accept`, { token: alex.token })).status).toBe(200);
-    expect((await t.call('POST', `/api/invites/${invite.token}/accept`, { token: sam.token })).status).toBe(200);
-    expect((await t.call('POST', `/api/invites/${invite.token}/accept`, { token: sam.token })).status).toBe(404);
+    expect((await t.call('POST', '/api/invites/accept', { token: alex.token, body: { token: invite.token } })).status).toBe(200);
+    expect((await t.call('POST', '/api/invites/accept', { token: sam.token, body: { token: invite.token } })).status).toBe(200);
+    expect((await t.call('POST', '/api/invites/accept', { token: sam.token, body: { token: invite.token } })).status).toBe(404);
 
     // Both parents read and edit the same memories.
     const edited = await t.call('PUT', `/api/memories/${m.id}`, {
@@ -338,6 +408,52 @@ describe('media', () => {
     const script = new File(['<script>'], 'x.html', { type: 'text/html' });
     expect((await upload(token, m.id, script, { kind: 'audio' })).status).toBe(415);
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
+  it('refuses an image whose declared size would exhaust the memory', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    // A valid one-pixel PNG whose header is rewritten to announce 9000 x 9000 (81 megapixels).
+    const png = Buffer.from(await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } }).png().toBuffer());
+    png.writeUInt32BE(9000, 16);
+    png.writeUInt32BE(9000, 20);
+    png.writeUInt32BE(crc32(png.subarray(12, 29)), 29);
+    expect((await sharp(png).metadata()).width).toBe(9000);
+    const bomb = new File([new Uint8Array(png)], 'bomb.png', { type: 'image/png' });
+    expect((await upload(token, m.id, bomb, { kind: 'photo' })).status).toBe(415);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
+  it('does not read an upload before knowing who sends it', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const eve = await t.register('eve');
+    // A body of undeclared length: reading it is the only way to measure it.
+    const send = async (path: string, headers: Record<string, string>) => {
+      let pulled = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled++;
+          if (pulled > 200) controller.close();
+          else controller.enqueue(new Uint8Array(64 * 1024));
+        },
+      });
+      const res = await t.app.request(path, { method: 'POST', headers, body, duplex: 'half' } as RequestInit);
+      return { status: res.status, pulled };
+    };
+    const multipart = { 'content-type': 'multipart/form-data; boundary=x' };
+    const anonymous = await send(`/api/memories/${m.id}/media`, multipart);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.pulled).toBeLessThan(3);
+    const stranger = await send(`/api/memories/${m.id}/media`, { ...multipart, authorization: `Bearer ${eve.token}` });
+    expect(stranger.status).toBe(404);
+    expect(stranger.pulled).toBeLessThan(3);
+    // Elsewhere, a body of undeclared length is cut at the small limit.
+    const elsewhere = await send('/api/auth/login', { 'content-type': 'application/json' });
+    expect(elsewhere.status).toBe(413);
+    expect(elsewhere.pulled).toBeLessThan(10);
   });
 
   it('refuses an upload above the size limit', async () => {

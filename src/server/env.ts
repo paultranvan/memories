@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-// Public, fixed key used outside production so that a development setup needs
-// no secret at all. Production refuses to start without APP_SECRET_KEY.
+// Public, fixed key used in development and in tests, so that such a setup
+// needs no secret at all. NODE_ENV defaults to production, which refuses to
+// start without APP_SECRET_KEY: forgetting NODE_ENV never falls back to it.
 const DEV_SECRET_KEY = '6d656d6f726965732d6465762d6b65792d6e6f742d7365637265742d21212121';
 
 const bool = z
@@ -10,7 +11,7 @@ const bool = z
   .transform((v) => v === 'true');
 
 const schema = z.object({
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
   HOST: z.string().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   DATA_DIR: z.string().min(1).default('./data'),
@@ -19,6 +20,7 @@ const schema = z.object({
     .regex(/^[0-9a-fA-F]{64}$/, 'must be 64 hex characters (openssl rand -hex 32)')
     .optional(),
   REGISTRATION: z.enum(['invite', 'open']).default('invite'),
+  FIRST_ACCOUNT_EMAIL: z.string().trim().toLowerCase().pipe(z.email().max(200)).optional(),
   CORS_ORIGINS: z.string().default('https://localhost,capacitor://localhost'),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(50),
   IMMICH_ALLOW_PRIVATE_HOSTS: bool,
@@ -31,6 +33,8 @@ export interface Env {
   dataDir: string;
   secretKey: Buffer;
   registration: 'invite' | 'open';
+  /** When set, the only email the first account of an empty server may use. */
+  firstAccountEmail: string | null;
   corsOrigins: string[];
   maxUploadBytes: number;
   immichAllowPrivateHosts: boolean;
@@ -46,7 +50,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const e = parsed.data;
   if (e.NODE_ENV === 'production' && !e.APP_SECRET_KEY) {
-    throw new Error('Invalid environment:\n  APP_SECRET_KEY: required in production');
+    throw new Error('Invalid environment:\n  APP_SECRET_KEY: required unless NODE_ENV is development or test');
   }
   return {
     nodeEnv: e.NODE_ENV,
@@ -55,6 +59,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     dataDir: e.DATA_DIR,
     secretKey: Buffer.from(e.APP_SECRET_KEY ?? DEV_SECRET_KEY, 'hex'),
     registration: e.REGISTRATION,
+    firstAccountEmail: e.FIRST_ACCOUNT_EMAIL ?? null,
     corsOrigins: e.CORS_ORIGINS.split(',')
       .map((s) => s.trim())
       .filter(Boolean),

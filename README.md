@@ -32,10 +32,10 @@ npm run build    # dist/web and dist/server
 npm start        # run the build
 ```
 
-No configuration is needed in development. For production copy `.env.example`
-to `.env`; `APP_SECRET_KEY` is then required. The first account can be created
-freely; every later one needs an invitation to a notebook (`REGISTRATION=invite`,
-the default).
+`npm run dev` needs no configuration. Anywhere else copy `.env.example` to
+`.env`: `NODE_ENV` defaults to `production`, where `APP_SECRET_KEY` is
+required. The first account can be created freely; every later one needs an
+invitation to a notebook (`REGISTRATION=invite`, the default).
 
 Recording audio needs a secure page: HTTPS, or `localhost`. Over plain HTTP the
 editor offers to import an audio file instead.
@@ -58,13 +58,22 @@ The SDK needs `platform-tools`, `platforms;android-37.0` and
 ## Deployment
 
 The server binds to `127.0.0.1`; put it behind a reverse proxy that terminates
-TLS and lets uploads of `MAX_UPLOAD_MB` through.
+TLS and lets uploads of `MAX_UPLOAD_MB` through. The proxy must run on the same
+machine or on a private address, and add the client to `X-Forwarded-For` (Apache
+and nginx `proxy_add_x_forwarded_for` do): login attempts are counted per
+client address, and without it every visitor counts as one.
+
+Decoding a photo takes memory in proportion to its pixels: images above
+60 megapixels (30 for anything but JPEG) are refused and one is decoded at a
+time, which still peaks at 300 to 400 MB for the worst files. Give the service
+a memory limit (`MemoryMax=` with systemd) so that a bad file restarts it
+rather than starving the machine.
 
 ```bash
 npm ci --ignore-scripts && npm rebuild better-sqlite3
 npm run build
 npm prune --omit=dev --ignore-scripts
-NODE_ENV=production node dist/server/index.js   # reads the environment, or .env through `npm start`
+node dist/server/index.js   # reads the environment, or .env through `npm start`
 ```
 
 What must be kept between releases is `DATA_DIR` and `APP_SECRET_KEY`. The key
@@ -72,7 +81,8 @@ only encrypts the stored Immich API keys: if it is lost, users connect Immich
 again and nothing else is affected.
 
 Create the first account as soon as the server is reachable: it is the only one
-that needs no invitation.
+that needs no invitation. Setting `FIRST_ACCOUNT_EMAIL` reserves it for your
+email, so that nobody takes it in between.
 
 ## Immich
 
@@ -88,9 +98,13 @@ and `GET /api/assets/{id}/thumbnail`. Search uses the `filter` syntax
 introduced in Immich 3.2.0. Checked against the OpenAPI specifications of
 Immich 3.4.2 and 4.0.0-rc.
 
-If Immich is reached on a private address (LAN, Tailscale), set
-`IMMICH_ALLOW_PRIVATE_HOSTS=true`; otherwise such addresses are refused, so
-that a user cannot make the server fetch internal services.
+The Immich address must be `https://` and public. Private addresses and the
+server's own are refused, checked on the connection itself, so that a user
+cannot make the server call internal services; answers are size-limited and
+validated, since the server at that address is whatever a user typed. If your
+Immich is reached on a private address (LAN, Tailscale), set
+`IMMICH_ALLOW_PRIVATE_HOSTS=true`: this lifts those checks for every user and
+accepts `http://`.
 
 ## Data
 

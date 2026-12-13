@@ -10,10 +10,10 @@ import { requireAuth } from './auth';
 import { ApiError, type AppContext, type HonoEnv } from './context';
 import { openDb } from './db';
 import type { Env } from './env';
-import { LoginLimiter } from './login-limiter';
+import { newLoginLimiter, newRegisterLimiter } from './login-limiter';
 import { accountRoutes, publicAuthRoutes } from './routes/auth';
 import { immichRoutes } from './routes/immich';
-import { mediaRoutes } from './routes/media';
+import { isUpload, mediaRoutes } from './routes/media';
 import { memoryRoutes } from './routes/memories';
 import { notebookRoutes, publicInviteRoutes } from './routes/notebooks';
 
@@ -29,7 +29,8 @@ export function buildContext(env: Env): AppContext {
     env,
     db: openDb(path.join(env.dataDir, 'memories.db')),
     mediaDir,
-    loginLimiter: new LoginLimiter(),
+    loginLimiter: newLoginLimiter(),
+    registerLimiter: newRegisterLimiter(),
     version: VERSION,
   };
 }
@@ -54,17 +55,15 @@ export function buildApi(ctx: AppContext): Hono<HonoEnv> {
     await next();
     if (!c.res.headers.has('cache-control')) c.res.headers.set('cache-control', 'no-store');
     c.res.headers.set('x-content-type-options', 'nosniff');
+    c.res.headers.set('strict-transport-security', 'max-age=15552000; includeSubDomains');
   });
 
+  // Hono reads a body of undeclared length (chunked) into memory to measure
+  // it, before the next handler runs. So only small bodies are accepted here,
+  // where nobody is signed in yet; the upload route sets its own, larger
+  // limit after the session check (routes/media.ts).
   const smallBody = bodyLimit({ maxSize: JSON_LIMIT, onError: () => { throw new ApiError(413, 'too_large'); } });
-  const uploadBody = bodyLimit({
-    // Room for the multipart envelope around the file.
-    maxSize: ctx.env.maxUploadBytes + 64 * 1024,
-    onError: () => { throw new ApiError(413, 'too_large'); },
-  });
-  api.use('*', (c, next) =>
-    c.req.method === 'POST' && /\/memories\/[^/]+\/media$/.test(c.req.path) ? uploadBody(c, next) : smallBody(c, next),
-  );
+  api.use('*', (c, next) => (isUpload(c.req.method, c.req.path) ? next() : smallBody(c, next)));
 
   // Public routes first: everything registered after `requireAuth` needs a session.
   api.route('/', publicAuthRoutes(ctx));
