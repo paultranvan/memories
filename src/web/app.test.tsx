@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { File as NodeFile } from 'node:buffer';
+import sharp from 'sharp';
 import { createTestApp, type TestApp } from '../server/test-helpers';
 
 // The real client against the real server: `fetch` is routed to the Hono app,
@@ -9,7 +11,7 @@ let t: TestApp;
 
 beforeEach(() => {
   t = createTestApp({ registration: 'invite' });
-  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => t.app.request(String(input), init));
+  vi.stubGlobal('fetch', route);
   localStorage.clear();
   window.location.hash = '';
   vi.resetModules();
@@ -21,6 +23,53 @@ afterEach(() => {
   t.close();
 });
 
+// jsdom's FormData and File are not Node's, and Node's Request cannot
+// serialise them: encode the multipart body by hand, as a browser would.
+async function multipart(form: FormData): Promise<{ body: ArrayBuffer; type: string }> {
+  const boundary = `----memories-test-${Math.random().toString(16).slice(2)}`;
+  const parts: Uint8Array[] = [];
+  const text = (s: string) => parts.push(new TextEncoder().encode(s));
+  for (const [name, value] of form.entries()) {
+    if (typeof value === 'string') {
+      text(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
+    } else {
+      text(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${value.name}"\r\n`);
+      text(`Content-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`);
+      parts.push(new Uint8Array(await readBlob(value)));
+      text('\r\n');
+    }
+  }
+  text(`--${boundary}--\r\n`);
+  const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((offset, p) => (body.set(p, offset), offset + p.length), 0);
+  return { body: body.buffer, type: `multipart/form-data; boundary=${boundary}` };
+}
+
+async function route(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  if (!(init?.body instanceof FormData)) return t.app.request(String(input), init);
+  const { body, type } = await multipart(init.body);
+  const headers = new Headers(init.headers);
+  headers.set('Content-Type', type);
+  // The server parses the body with Node's undici, which builds the files from
+  // the global `File`, and checks them against it: give it Node's meanwhile.
+  const jsdomFile = globalThis.File;
+  globalThis.File = NodeFile as unknown as typeof File;
+  try {
+    return await t.app.request(String(input), { ...init, body, headers });
+  } finally {
+    globalThis.File = jsdomFile;
+  }
+}
+
+function readBlob(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 async function start(): Promise<void> {
   document.body.innerHTML = '<div id="root"></div>';
   // jsdom reports English; the suite reads the French interface.
@@ -31,6 +80,29 @@ async function start(): Promise<void> {
 const field = (label: string | RegExp) => screen.findByLabelText(label);
 const type = async (label: string | RegExp, value: string) => fireEvent.change(await field(label), { target: { value } });
 const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole('button', { name }));
+
+// Selects files in a hidden file input the way a browser does: `files` is a live
+// list, emptied when the handler resets `value` to ''.
+function chooseFiles(input: HTMLInputElement, chosen: File[]): void {
+  const live = [...chosen];
+  const list = {
+    get length() {
+      return live.length;
+    },
+    item: (i: number) => live[i] ?? null,
+    [Symbol.iterator]: () => live[Symbol.iterator](),
+  };
+  for (let i = 0; i < chosen.length; i++) Object.defineProperty(list, i, { get: () => live[i] });
+  Object.defineProperty(input, 'files', { configurable: true, get: () => list });
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get: () => (live[0] ? `C:\\fakepath\\${live[0].name}` : ''),
+    set: (v: string) => {
+      if (v === '') live.length = 0;
+    },
+  });
+  fireEvent.change(input);
+}
 
 async function signUp(name: string): Promise<void> {
   await type('Votre prénom', name);
@@ -104,6 +176,54 @@ describe('the app, from first launch to a shared memory', () => {
     await waitFor(() =>
       expect(t.ctx.db.prepare("SELECT COUNT(*) AS n FROM notebook_members WHERE role = 'member'").get()).toEqual({ n: 1 }),
     );
+  });
+
+  it('attaches photos from the gallery and the camera to a memory, with previews before saving', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    localStorage.setItem('memories.token', alex.token);
+    // jsdom has no object URLs: a chosen file's URL carries its name; a photo fetched from the server is a plain Blob.
+    URL.createObjectURL = (obj: Blob | MediaSource) => `blob:${obj instanceof File ? obj.name : 'fetched'}`;
+    URL.revokeObjectURL = () => {};
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#48a' } }).png().toBuffer();
+
+    window.location.hash = `#/n/${nb.id}/new`;
+    await start();
+    await type('Date', '2026-03-14');
+    const gallery = document.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][multiple]')!;
+    const camera = document.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][capture]')!;
+    const photo = (name: string) => new File([png], name, { type: 'image/png' });
+    // Previews of photos chosen in this form, not of those already saved.
+    const previews = () => document.querySelectorAll('.editor-photo img[src$=".png"]');
+
+    // Each photo, from the gallery or the camera, shows its preview at once.
+    chooseFiles(gallery, [photo('beach.png'), photo('cake.png')]);
+    await waitFor(() => expect(previews()).toHaveLength(2));
+    chooseFiles(camera, [photo('camera.png')]);
+    await waitFor(() => expect(previews()).toHaveLength(3));
+    // The close button takes one back out.
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.editor-photo .remove')!);
+    await waitFor(() => expect(previews()).toHaveLength(2));
+
+    // Saving uploads the remaining two, and the memory page shows them.
+    await click('Enregistrer');
+    await waitFor(() => expect(document.querySelectorAll('.photo-list .photo-figure')).toHaveLength(2));
+    expect(t.ctx.db.prepare('SELECT kind, source FROM media').all()).toEqual([
+      { kind: 'photo', source: 'upload' },
+      { kind: 'photo', source: 'upload' },
+    ]);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memories').get()).toEqual({ n: 1 });
+
+    // Editing the memory adds a photo the same way, to the same memory.
+    const memory = t.ctx.db.prepare('SELECT id FROM memories').get() as { id: string };
+    window.location.hash = `#/m/${memory.id}/edit`;
+    await waitFor(() => expect(document.querySelector('input[type=file][capture]')).not.toBeNull());
+    chooseFiles(document.querySelector<HTMLInputElement>('input[type=file][capture]')!, [photo('later.png')]);
+    await waitFor(() => expect(previews()).toHaveLength(1));
+    expect(document.querySelector('.editor-photo img[src="blob:later.png"]')).not.toBeNull();
+    await click('Enregistrer');
+    await waitFor(() => expect(document.querySelectorAll('.photo-list .photo-figure')).toHaveLength(3));
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memories').get()).toEqual({ n: 1 });
   });
 
   it('refuses a wrong password with a readable message', async () => {

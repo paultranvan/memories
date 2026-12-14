@@ -104,11 +104,15 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   }
 
   function addPhotos(files: FileList | null) {
-    if (!files) return;
-    setPending((prev) => [
-      ...prev,
-      ...[...files].map((file) => ({ key: nextKey(), type: 'photo' as const, file, url: URL.createObjectURL(file) })),
-    ]);
+    // A FileList is live: the input is reset right after this call, which empties
+    // it before React runs the updater below. Copy the files and build the items now.
+    const added = Array.from(files ?? [], (file) => ({
+      key: nextKey(),
+      type: 'photo' as const,
+      file,
+      url: URL.createObjectURL(file),
+    }));
+    if (added.length > 0) setPending((prev) => [...prev, ...added]);
   }
 
   function addAudio(recording: Recording | File) {
