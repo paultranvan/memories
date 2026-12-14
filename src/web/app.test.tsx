@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createTestApp, type TestApp } from '../server/test-helpers';
 
 // The real client against the real server: `fetch` is routed to the Hono app,
@@ -116,5 +116,73 @@ describe('the app, from first launch to a shared memory', () => {
     // Without an invitation, no account can be created on this server.
     await screen.findByText(/il faut une invitation/);
     expect(screen.queryByRole('button', { name: 'Créer un compte' })).toBeNull();
+  });
+
+  it('shows a video of a memory with a play control and fetches it only when asked', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const memory = (await (
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+        token: alex.token,
+        body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+      })
+    ).json()) as { id: string };
+    // Stored as the upload route does (jsdom's FormData does not reach the in-process server).
+    const mp4 = Buffer.from([0, 0, 0, 0x10, ...Buffer.from('ftypisom'), 0, 0, 2, 0]);
+    const { storeVideo } = await import('../server/media-store');
+    const { insertMedia } = await import('../server/routes/media');
+    const stored = await storeVideo(t.ctx.mediaDir, 'v1', mp4, 'video/mp4');
+    insertMedia(
+      t.ctx,
+      {
+        id: 'v1',
+        memory_id: memory.id,
+        kind: 'video',
+        source: 'upload',
+        ...stored,
+        width: 640,
+        height: 360,
+        duration_ms: 7000,
+        immich_asset_id: null,
+        immich_base_url: null,
+        taken_at: null,
+        position: 0,
+      },
+      alex.user.id,
+    );
+
+    // jsdom has no object URLs: record the files turned into one.
+    const blobs: Blob[] = [];
+    const created = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return `blob:test/${blobs.length}`;
+    });
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: () => {} });
+    onTestFinished(() => {
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    });
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      requested.push(String(input));
+      return t.app.request(String(input), init);
+    });
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/m/${memory.id}`;
+    await start();
+    await screen.findByText('Premiers pas');
+    const play = await screen.findByRole('button', { name: 'Lire la vidéo' });
+    await screen.findByText('0:07');
+    expect(requested.some((url) => url.endsWith('/video'))).toBe(false);
+
+    fireEvent.click(play);
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    const video = document.querySelector('video')!;
+    expect(video.hasAttribute('controls')).toBe(true);
+    expect(video.hasAttribute('playsinline')).toBe(true);
+    expect(video.getAttribute('src')).toMatch(/^blob:test\//);
+    expect(requested.filter((url) => url.endsWith('/video'))).toHaveLength(1);
+    expect(blobs.at(-1)!.type).toBe('video/mp4');
   });
 });

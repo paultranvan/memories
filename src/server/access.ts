@@ -51,7 +51,7 @@ export function requireMemory(ctx: AppContext, memoryId: string, userId: string)
 export interface MediaRow {
   id: string;
   memory_id: string;
-  kind: 'photo' | 'audio';
+  kind: 'photo' | 'audio' | 'video';
   source: 'upload' | 'immich';
   mime: string;
   ext: string;
@@ -63,6 +63,8 @@ export interface MediaRow {
   immich_base_url: string | null;
   taken_at: string | null;
   position: number;
+  /** 1 when thumb and preview images exist (photos, videos with a poster). */
+  has_thumb: number;
 }
 
 /** The media item, if it exists and the user is a member of its notebook. */

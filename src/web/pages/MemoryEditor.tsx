@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { MEMORY_KINDS, type ImmichAsset, type MediaDTO, type MemoryKind } from '../../shared/api';
-import { api, ApiError, isNative } from '../api';
+import { api, ApiError, isNative, type VideoMeta } from '../api';
 import { AudioRecorder, canRecord, type Recording } from '../components/AudioRecorder';
-import { Icon } from '../components/Icon';
+import { Icon, PlayIcon } from '../components/Icon';
 import { ImmichPicker } from '../components/ImmichPicker';
-import { AudioPlayer, AuthedImage } from '../components/Media';
+import { AudioPlayer, AuthedImage, VideoThumb } from '../components/Media';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
-import { today } from '../lib/dates';
+import { formatDuration, today } from '../lib/dates';
+import { probeVideo } from '../lib/video';
 import { invalidateTimeline } from './Timeline';
 
 // Media chosen in the form but not sent yet: everything is saved in one go.
 type Pending =
   | { key: string; type: 'photo'; file: File; url: string }
   | { key: string; type: 'audio'; blob: Blob; url: string; durationMs: number | undefined }
+  // `url` is the poster's local preview, empty when none could be drawn.
+  | { key: string; type: 'video'; file: File; url: string; meta: VideoMeta }
   | { key: string; type: 'immich'; asset: ImmichAsset };
 
 // A camera button only makes sense on a phone or a tablet.
@@ -48,6 +51,8 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const photoInput = useRef<HTMLInputElement | null>(null);
   const cameraInput = useRef<HTMLInputElement | null>(null);
   const audioInput = useRef<HTMLInputElement | null>(null);
+  const videoInput = useRef<HTMLInputElement | null>(null);
+  const [probing, setProbing] = useState(0);
   const savedId = useRef<string | null>(mode === 'edit' ? id : null);
 
   useEffect(() => {
@@ -81,7 +86,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   pendingRef.current = pending;
   useEffect(
     () => () => {
-      for (const p of pendingRef.current) if (p.type !== 'immich') URL.revokeObjectURL(p.url);
+      for (const p of pendingRef.current) if (p.type !== 'immich' && p.url) URL.revokeObjectURL(p.url);
     },
     [],
   );
@@ -112,10 +117,25 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
     setPending((prev) => [...prev, { key: nextKey(), type: 'audio', blob, url: URL.createObjectURL(blob), durationMs }]);
   }
 
+  // Each video is read locally first (duration, size, poster frame); a video
+  // that cannot be read is still added, without them.
+  async function addVideos(files: File[]) {
+    for (const file of files) {
+      setProbing((n) => n + 1);
+      try {
+        const meta = await probeVideo(file);
+        const url = meta.poster ? URL.createObjectURL(meta.poster) : '';
+        setPending((prev) => [...prev, { key: nextKey(), type: 'video', file, url, meta }]);
+      } finally {
+        setProbing((n) => n - 1);
+      }
+    }
+  }
+
   function dropPending(key: string) {
     setPending((prev) => {
       const item = prev.find((p) => p.key === key);
-      if (item && item.type !== 'immich') URL.revokeObjectURL(item.url);
+      if (item && item.type !== 'immich' && item.url) URL.revokeObjectURL(item.url);
       return prev.filter((p) => p.key !== key);
     });
   }
@@ -152,6 +172,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
         setProgress(t('memory.uploading', { done: ++done, total: uploads.length }));
         if (item.type === 'photo') await api.uploadMedia(memory.id, item.file, 'photo');
         else if (item.type === 'audio') await api.uploadMedia(memory.id, item.blob, 'audio', item.durationMs);
+        else if (item.type === 'video') await api.uploadVideo(memory.id, item.file, item.meta);
         // Sent: a retry must not send it twice.
         setPending((prev) => prev.filter((p) => p.key !== item.key));
       }
@@ -225,10 +246,10 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             <div className="editor-media">
               <div className="editor-photos">
                 {keptMedia
-                  .filter((m) => m.kind === 'photo')
+                  .filter((m) => m.kind === 'photo' || m.kind === 'video')
                   .map((m) => (
                     <div key={m.id} className="editor-photo">
-                      <AuthedImage path={`/media/${m.id}/thumb`} />
+                      {m.kind === 'video' ? <VideoThumb media={m} /> : <AuthedImage path={`/media/${m.id}/thumb`} />}
                       <button type="button" className="remove" aria-label={t('common.remove')} onClick={() => setRemoved([...removed, m.id])}>
                         <Icon name="close" size={14} />
                       </button>
@@ -240,6 +261,21 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
                       {p.type === 'photo' ? (
                         <div className="authed-image is-loaded">
                           <img src={p.url} alt="" />
+                        </div>
+                      ) : p.type === 'video' ? (
+                        <div className="video-thumb" role="img" aria-label={t('video.label')}>
+                          <span className="video-generic" aria-hidden="true">
+                            <Icon name="video" size={28} />
+                          </span>
+                          {p.url && (
+                            <div className="authed-image is-loaded">
+                              <img src={p.url} alt="" />
+                            </div>
+                          )}
+                          <span className="video-badge" aria-hidden="true">
+                            <PlayIcon playing={false} />
+                            {p.meta.durationMs !== undefined && <span>{formatDuration(p.meta.durationMs)}</span>}
+                          </span>
                         </div>
                       ) : (
                         <AuthedImage path={`/immich/assets/${p.asset.id}/thumbnail`} />
@@ -282,6 +318,9 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             <button type="button" className="button button-soft" onClick={() => photoInput.current?.click()}>
               <Icon name="photo" size={18} /> {t('memory.addPhoto')}
             </button>
+            <button type="button" className="button button-soft" onClick={() => videoInput.current?.click()}>
+              <Icon name="video" size={18} /> {t('memory.addVideo')}
+            </button>
             {immichConnected && (
               <button type="button" className="button button-soft" onClick={() => setPicking(true)}>
                 <Icon name="link" size={18} /> Immich
@@ -320,6 +359,19 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             hidden
             onChange={(e) => {
               addPhotos(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          {/* On Android this opens the gallery or the camera; nothing native is needed. */}
+          <input
+            ref={videoInput}
+            type="file"
+            accept="video/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              // Copied first: clearing the input empties its list.
+              void addVideos([...(e.target.files ?? [])]);
               e.target.value = '';
             }}
           />
@@ -374,7 +426,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
 
         {error && <ErrorNote>{error}</ErrorNote>}
         <div className="editor-actions">
-          <button className="button button-primary button-block" disabled={progress !== null}>
+          <button className="button button-primary button-block" disabled={progress !== null || probing > 0}>
             {progress ?? t('common.save')}
           </button>
         </div>

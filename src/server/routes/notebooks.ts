@@ -44,7 +44,7 @@ const SUMMARY_SQL = `
     (SELECT COUNT(*) FROM memories WHERE notebook_id = n.id) AS memory_count,
     (SELECT MAX(occurred_on) FROM memories WHERE notebook_id = n.id) AS last_occurred_on,
     (SELECT x.id FROM media x JOIN memories m ON m.id = x.memory_id
-      WHERE m.notebook_id = n.id AND x.kind = 'photo'
+      WHERE m.notebook_id = n.id AND x.has_thumb = 1
       ORDER BY m.occurred_on DESC, m.seq DESC, x.position LIMIT 1) AS cover_media_id
   FROM notebooks n
   JOIN notebook_members nm ON nm.notebook_id = n.id AND nm.user_id = ?`;

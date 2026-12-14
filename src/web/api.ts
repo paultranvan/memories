@@ -115,11 +115,19 @@ async function json<T>(method: string, path: string, body?: unknown, auth = true
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+/** What the client could read from a video before sending it; every part is optional. */
+export interface VideoMeta {
+  durationMs?: number;
+  width?: number;
+  height?: number;
+  poster?: Blob;
+}
+
 export interface MemoryFilters {
   kind?: string;
   tag?: string;
   q?: string;
-  media?: 'photo' | 'audio';
+  media?: 'photo' | 'audio' | 'video';
   cursor?: string;
 }
 
@@ -162,6 +170,16 @@ export const api = {
     form.set('file', file, file instanceof File ? file.name : 'recording');
     form.set('kind', kind);
     if (durationMs !== undefined) form.set('durationMs', String(Math.round(durationMs)));
+    return json<MediaDTO>('POST', `/memories/${memoryId}/media`, form);
+  },
+  uploadVideo: (memoryId: string, file: File, meta: VideoMeta) => {
+    const form = new FormData();
+    form.set('file', file, file.name || 'video');
+    form.set('kind', 'video');
+    if (meta.durationMs !== undefined) form.set('durationMs', String(Math.round(meta.durationMs)));
+    if (meta.width) form.set('width', String(meta.width));
+    if (meta.height) form.set('height', String(meta.height));
+    if (meta.poster) form.set('poster', meta.poster, 'poster.jpg');
     return json<MediaDTO>('POST', `/memories/${memoryId}/media`, form);
   },
   deleteMedia: (id: string) => json<void>('DELETE', `/media/${id}`),

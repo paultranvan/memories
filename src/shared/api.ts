@@ -6,7 +6,7 @@ export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export const LOCALES = ['fr', 'en'] as const;
 export type Locale = (typeof LOCALES)[number];
 
-export type MediaKind = 'photo' | 'audio';
+export type MediaKind = 'photo' | 'audio' | 'video';
 export type MediaSource = 'upload' | 'immich';
 export type MemberRole = 'owner' | 'member';
 

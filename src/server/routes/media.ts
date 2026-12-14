@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { MediaDTO } from '../../shared/api';
 import { requireMedia, requireMemory, type MediaRow } from '../access';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
-import { mediaDirOf, removeMediaFiles, storeAudio, storePhoto, variantFile, VARIANTS } from '../media-store';
+import { mediaDirOf, removeMediaFiles, storeAudio, storePhoto, storeVideo, variantFile, VARIANTS } from '../media-store';
 import { toMediaDTO } from '../memories';
 import { Semaphore } from '../semaphore';
 import { parse } from '../validate';
@@ -24,10 +24,15 @@ export function isUpload(method: string, path: string): boolean {
   return method === 'POST' && /\/memories\/[^/]+\/media$/.test(path);
 }
 
+const dimension = z.coerce.number().int().min(1).max(16384).optional();
 const uploadFields = z.object({
-  kind: z.enum(['photo', 'audio']),
+  kind: z.enum(['photo', 'audio', 'video']),
   durationMs: z.coerce.number().int().min(0).max(6 * 3600 * 1000).optional(),
+  width: dimension,
+  height: dimension,
 });
+
+type NewMediaRow = Omit<MediaRow, 'has_thumb'> & { has_thumb?: number };
 
 /** Position of the next media item of a memory; refuses when the memory is full. */
 export function nextPosition(ctx: AppContext, memoryId: string, adding = 1): number {
@@ -38,7 +43,8 @@ export function nextPosition(ctx: AppContext, memoryId: string, adding = 1): num
   return row.last + 1;
 }
 
-export function insertMedia(ctx: AppContext, row: MediaRow, userId: string): MediaDTO {
+export function insertMedia(ctx: AppContext, input: NewMediaRow, userId: string): MediaDTO {
+  const row: MediaRow = { ...input, has_thumb: input.has_thumb ?? (input.kind === 'photo' ? 1 : 0) };
   ctx.db.transaction(() => {
     // Counted again here: other uploads may have landed while this file was processed.
     const { n } = ctx.db.prepare('SELECT COUNT(*) AS n FROM media WHERE memory_id = ?').get(row.memory_id) as { n: number };
@@ -46,9 +52,9 @@ export function insertMedia(ctx: AppContext, row: MediaRow, userId: string): Med
     ctx.db
       .prepare(
         `INSERT INTO media (id, memory_id, kind, source, mime, ext, bytes, width, height, duration_ms,
-           immich_asset_id, immich_base_url, taken_at, position, created_by, created_at)
+           immich_asset_id, immich_base_url, taken_at, position, created_by, created_at, has_thumb)
          VALUES (@id, @memory_id, @kind, @source, @mime, @ext, @bytes, @width, @height, @duration_ms,
-           @immich_asset_id, @immich_base_url, @taken_at, @position, @created_by, @created_at)`,
+           @immich_asset_id, @immich_base_url, @taken_at, @position, @created_by, @created_at, @has_thumb)`,
       )
       .run({ ...row, created_by: userId, created_at: Date.now() });
     ctx.db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(Date.now(), row.memory_id);
@@ -65,8 +71,11 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
     onError: () => { throw new ApiError(413, 'too_large'); },
   });
 
-  // Multipart upload: `file`, `kind` (photo | audio) and, for audio, `durationMs`.
-  // The body is read only once the user is known to be a member, and a few at a time.
+  // Multipart upload: `file`, `kind` (photo | audio | video) and, for audio and
+  // video, `durationMs`. A video may come with `width`, `height` and a `poster`
+  // image, a frame drawn by the client (there is no video decoder here).
+  // The body is read only once the user is known to be a member, and a few at a time;
+  // the size limit covers the whole body, poster included.
   app.post(
     '/memories/:id/media',
     async (c, next) => {
@@ -84,7 +93,18 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
       }
       const file = form.file;
       if (!(file instanceof File) || file.size === 0) throw new ApiError(400, 'invalid_request');
-      const fields = parse(uploadFields, { kind: form.kind, durationMs: form.durationMs || undefined });
+      const fields = parse(uploadFields, {
+        kind: form.kind,
+        durationMs: form.durationMs || undefined,
+        width: form.width || undefined,
+        height: form.height || undefined,
+      });
+      const poster = form.poster;
+      if (poster !== undefined && !(poster instanceof File && poster.size > 0)) throw new ApiError(400, 'invalid_request');
+      // The body limit leaves room for the multipart envelope: a video and its poster together get the exact limit.
+      if (fields.kind === 'video' && file.size + (poster?.size ?? 0) > ctx.env.maxUploadBytes) {
+        throw new ApiError(413, 'too_large');
+      }
       const position = nextPosition(ctx, memory.id);
       const data = Buffer.from(await file.arrayBuffer());
       const id = randomUUID();
@@ -101,6 +121,20 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
         if (fields.kind === 'photo') {
           const stored = await storePhoto(ctx.mediaDir, id, data, true);
           return c.json(insertMedia(ctx, { ...base, kind: 'photo', ...stored, duration_ms: null }, user.id), 201);
+        }
+        if (fields.kind === 'video') {
+          const stored = await storeVideo(ctx.mediaDir, id, data, file.type);
+          const frame = poster ? await storePhoto(ctx.mediaDir, id, Buffer.from(await poster.arrayBuffer()), false) : null;
+          const row = {
+            ...base,
+            kind: 'video' as const,
+            ...stored,
+            width: fields.width ?? frame?.width ?? null,
+            height: fields.height ?? frame?.height ?? null,
+            duration_ms: fields.durationMs ?? null,
+            has_thumb: frame ? 1 : 0,
+          };
+          return c.json(insertMedia(ctx, row, user.id), 201);
         }
         const stored = await storeAudio(ctx.mediaDir, id, data, file.type);
         const row = { ...base, kind: 'audio' as const, ...stored, width: null, height: null, duration_ms: fields.durationMs ?? null };
@@ -135,7 +169,7 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
         // browser must not hand a cached copy to another session.
         'cache-control': 'private, max-age=31536000, immutable',
         vary: 'Authorization',
-        // An uploaded file is only ever shown as an image or played as audio.
+        // An uploaded file is only ever shown as an image or played as audio or video.
         'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'none'; sandbox",
         'content-disposition': 'inline',
