@@ -1267,3 +1267,110 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- video --------------------------------------------------------------- */
+
+/* A video tile: the poster covers a generic tile, which shows when there is none. */
+.video-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--surface-2);
+}
+
+.video-thumb .authed-image,
+.video-start .authed-image {
+  position: absolute;
+  inset: 0;
+  background: none;
+}
+
+.video-generic {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.video-badge {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.video-badge .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.video-player {
+  position: relative;
+  width: 100%;
+  max-height: 70vh;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #000;
+}
+
+.video-player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.video-start {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.video-start:disabled {
+  cursor: progress;
+}
+
+.video-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  transform: translate(-50%, -50%);
+}
+
+.video-play .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.video-status {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}

@@ -115,4 +115,40 @@ CREATE TABLE immich_connections (
 );
 `,
   },
+  {
+    // Videos join photos and audio. SQLite cannot alter a CHECK constraint, so
+    // the table is rebuilt with its rows. `has_thumb` tells whether the item has
+    // thumb and preview images: always for a photo, for a video only when the
+    // client sent a poster frame.
+    id: '0002_media_video',
+    sql: `
+CREATE TABLE media_new (
+  id              TEXT PRIMARY KEY,
+  memory_id       TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL CHECK (kind IN ('photo', 'audio', 'video')),
+  source          TEXT NOT NULL CHECK (source IN ('upload', 'immich')),
+  mime            TEXT NOT NULL,
+  ext             TEXT NOT NULL,
+  bytes           INTEGER NOT NULL,
+  width           INTEGER,
+  height          INTEGER,
+  duration_ms     INTEGER,
+  immich_asset_id TEXT,
+  immich_base_url TEXT,
+  taken_at        TEXT,
+  position        INTEGER NOT NULL,
+  created_by      TEXT NOT NULL REFERENCES users(id),
+  created_at      INTEGER NOT NULL,
+  has_thumb       INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO media_new (id, memory_id, kind, source, mime, ext, bytes, width, height, duration_ms,
+  immich_asset_id, immich_base_url, taken_at, position, created_by, created_at, has_thumb)
+SELECT id, memory_id, kind, source, mime, ext, bytes, width, height, duration_ms,
+  immich_asset_id, immich_base_url, taken_at, position, created_by, created_at, kind = 'photo'
+FROM media;
+DROP TABLE media;
+ALTER TABLE media_new RENAME TO media;
+CREATE INDEX media_memory ON media(memory_id, position);
+`,
+  },
 ];

@@ -1,10 +1,16 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { crc32 } from 'node:zlib';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import type { InviteCreated, MediaDTO, MemoryDTO, MemoryPage, NotebookDetail, NotebookSummary, OnThisDayItem } from '../shared/api';
 import { addressKey } from './client-address';
 import { loginLimits, RateLimiter } from './login-limiter';
 import { loadEnv } from './env';
+import { openDb } from './db';
+import { MIGRATIONS } from './migrations';
 import { createTestApp, type TestApp } from './test-helpers';
 
 let t: TestApp;
@@ -481,5 +487,187 @@ describe('media', () => {
     expect((await t.call('DELETE', `/api/notebooks/${nb.id}`, { token })).status).toBe(204);
     expect(existsSync(dir(b.id))).toBe(false);
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('videos', () => {
+  // Tiny containers: only their headers matter to the server, which never decodes a video.
+  const mp4Bytes = () =>
+    new Uint8Array([
+      ...[0, 0, 0, 0x18], ...Buffer.from('ftypisom'), ...[0, 0, 2, 0], ...Buffer.from('isomiso2'),
+      ...[0, 0, 0, 0x10], ...Buffer.from('mdat'), ...[1, 2, 3, 4, 5, 6, 7, 8],
+    ]);
+  const webmBytes = () =>
+    new Uint8Array([
+      // EBML header: EBMLVersion 1, DocType "webm", then a Segment.
+      0x1a, 0x45, 0xdf, 0xa3, 0x8b, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, ...Buffer.from('webm'),
+      0x18, 0x53, 0x80, 0x67, 0x84, 1, 2, 3, 4,
+    ]);
+  const mp4 = () => new File([mp4Bytes()], 'clip.mp4', { type: 'video/mp4' });
+  const webm = () => new File([webmBytes()], 'clip.webm', { type: 'video/webm' });
+  const poster = async () =>
+    new File(
+      [new Uint8Array(await sharp({ create: { width: 640, height: 360, channels: 3, background: '#69c' } }).jpeg().toBuffer())],
+      'poster.jpg',
+      { type: 'image/jpeg' },
+    );
+
+  async function uploadVideo(token: string, memoryId: string, file: File, fields: Record<string, string>, frame?: File) {
+    const form = new FormData();
+    form.set('file', file);
+    form.set('kind', 'video');
+    for (const [k, v] of Object.entries(fields)) form.set(k, v);
+    if (frame) form.set('poster', frame);
+    return t.app.request(`/api/memories/${memoryId}/media`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+    });
+  }
+
+  it('stores an MP4 and a WebM video with their poster, served to members only', async () => {
+    const alex = await t.register('alex');
+    const eve = await t.register('eve');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, {});
+
+    for (const [file, mime] of [[mp4(), 'video/mp4'], [webm(), 'video/webm']] as const) {
+      const res = await uploadVideo(alex.token, m.id, file, { durationMs: '3200', width: '1280', height: '720' }, await poster());
+      expect(res.status).toBe(201);
+      const media = (await res.json()) as MediaDTO;
+      expect(media).toMatchObject({ kind: 'video', source: 'upload', mime, durationMs: 3200, width: 1280, height: 720 });
+
+      const video = await t.call('GET', `/api/media/${media.id}/video`, { token: alex.token });
+      expect(video.status).toBe(200);
+      expect(video.headers.get('content-type')).toBe(mime);
+      expect(video.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(video.headers.get('content-security-policy')).toContain('sandbox');
+      expect(video.headers.get('cache-control')).toContain('private');
+      expect(video.headers.get('vary')).toContain('Authorization');
+      expect(new Uint8Array(await video.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()));
+
+      const thumb = await t.call('GET', `/api/media/${media.id}/thumb`, { token: alex.token });
+      expect(thumb.status).toBe(200);
+      expect(thumb.headers.get('content-type')).toBe('image/webp');
+      expect((await t.call('GET', `/api/media/${media.id}/preview`, { token: alex.token })).status).toBe(200);
+      expect((await t.call('GET', `/api/media/${media.id}/original`, { token: alex.token })).status).toBe(404);
+
+      expect((await t.call('GET', `/api/media/${media.id}/video`, { token: eve.token })).status).toBe(404);
+      expect((await t.call('GET', `/api/media/${media.id}/video`)).status).toBe(401);
+    }
+    expect((await uploadVideo(eve.token, m.id, mp4(), {}, await poster())).status).toBe(404);
+    expect((await list(alex.token, nb.id, '?media=video')).items).toHaveLength(1);
+    const summary = (await (await t.call('GET', '/api/notebooks', { token: alex.token })).json()) as NotebookSummary[];
+    expect(summary[0]!.coverMediaId).not.toBeNull();
+  });
+
+  it('accepts a video without poster or metadata, which then has no thumbnail', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const res = await uploadVideo(token, m.id, new File([mp4Bytes()], 'clip.mov', { type: 'video/quicktime' }), {});
+    expect(res.status).toBe(201);
+    const media = (await res.json()) as MediaDTO;
+    expect(media).toMatchObject({ kind: 'video', mime: 'video/mp4', width: null, height: null, durationMs: null });
+    expect((await t.call('GET', `/api/media/${media.id}/thumb`, { token })).status).toBe(404);
+    expect((await t.call('GET', `/api/media/${media.id}/video`, { token })).status).toBe(200);
+    // A notebook whose only media is such a video has no cover.
+    const summary = (await (await t.call('GET', '/api/notebooks', { token })).json()) as NotebookSummary[];
+    expect(summary[0]!.coverMediaId).toBeNull();
+  });
+
+  it('refuses a file that is not an MP4, QuickTime or WebM video', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const png = Buffer.from(await sharp({ create: { width: 2, height: 2, channels: 3, background: '#000' } }).png().toBuffer());
+    const heic = new Uint8Array([0, 0, 0, 0x18, ...Buffer.from('ftypheic'), 0, 0, 0, 0, ...Buffer.from('mif1heic')]);
+    const cases = [
+      new File([new Uint8Array(png)], 'x.mp4', { type: 'video/mp4' }),
+      new File([new Uint8Array(512).map((_, i) => (i * 37) % 251)], 'x.webm', { type: 'video/webm' }),
+      new File([heic], 'x.mov', { type: 'video/quicktime' }),
+      // A real container under a type outside the list.
+      new File([mp4Bytes()], 'x.avi', { type: 'video/x-msvideo' }),
+    ];
+    for (const file of cases) {
+      const res = await uploadVideo(token, m.id, file, {});
+      expect(res.status).toBe(415);
+      expect(await res.json()).toEqual({ error: 'unsupported_video' });
+    }
+    // A poster that is not an image is refused too, and leaves nothing behind.
+    const bad = new File(['<svg/>'], 'p.jpg', { type: 'image/jpeg' });
+    expect((await uploadVideo(token, m.id, mp4(), {}, bad)).status).toBe(415);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
+  it('counts the poster in the size limit', async () => {
+    t.close();
+    t = createTestApp({ maxUploadBytes: 100 * 1024 });
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    // Each part fits alone, both together do not.
+    const video = new File([mp4Bytes(), new Uint8Array(60 * 1024)], 'clip.mp4', { type: 'video/mp4' });
+    const frame = new File([new Uint8Array(60 * 1024)], 'poster.jpg', { type: 'image/jpeg' });
+    const res = await uploadVideo(token, m.id, video, {}, frame);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: 'too_large' });
+    const huge = new File([mp4Bytes(), new Uint8Array(300 * 1024)], 'clip.mp4', { type: 'video/mp4' });
+    expect((await uploadVideo(token, m.id, huge, {})).status).toBe(413);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
+  it('removes the video files with the media and the memory', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const a = (await (await uploadVideo(token, m.id, mp4(), {}, await poster())).json()) as MediaDTO;
+    const b = (await (await uploadVideo(token, m.id, webm(), {})).json()) as MediaDTO;
+    const dir = (id: string) => path.join(t.ctx.mediaDir, id);
+    expect(existsSync(path.join(dir(a.id), 'video.mp4'))).toBe(true);
+    expect((await t.call('DELETE', `/api/media/${a.id}`, { token })).status).toBe(204);
+    expect(existsSync(dir(a.id))).toBe(false);
+    expect((await t.call('DELETE', `/api/memories/${m.id}`, { token })).status).toBe(204);
+    expect(existsSync(dir(b.id))).toBe(false);
+  });
+
+  it('migrates a database that holds photos and audio', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'memories-migration-'));
+    try {
+      const file = path.join(dir, 'memories.db');
+      const old = new Database(file);
+      old.exec('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)');
+      old.exec(MIGRATIONS[0]!.sql);
+      old.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(MIGRATIONS[0]!.id, 1);
+      old.exec(`
+        INSERT INTO users VALUES ('u1', 'a@example.test', 'A', 'x', NULL, 1);
+        INSERT INTO notebooks VALUES ('n1', 'Lou', NULL, 'u1', 1);
+        INSERT INTO memories (id, notebook_id, author_id, kind, occurred_on, created_at, updated_at)
+          VALUES ('m1', 'n1', 'u1', 'moment', '2026-01-01', 1, 1);
+        INSERT INTO media VALUES
+          ('p1', 'm1', 'photo', 'upload', 'image/jpeg', 'jpg', 10, 800, 600, NULL, NULL, NULL, NULL, 0, 'u1', 1),
+          ('a1', 'm1', 'audio', 'upload', 'audio/webm', 'webm', 7, NULL, NULL, 4200, NULL, NULL, NULL, 1, 'u1', 2);
+      `);
+      expect(() =>
+        old.exec(`INSERT INTO media VALUES ('v0', 'm1', 'video', 'upload', 'video/mp4', 'mp4', 1, NULL, NULL, NULL, NULL, NULL, NULL, 2, 'u1', 3)`),
+      ).toThrow(/CHECK/);
+      old.close();
+
+      const db = openDb(file);
+      expect(db.prepare('SELECT id, kind, mime, width, duration_ms, position, has_thumb FROM media ORDER BY position').all()).toEqual([
+        { id: 'p1', kind: 'photo', mime: 'image/jpeg', width: 800, duration_ms: null, position: 0, has_thumb: 1 },
+        { id: 'a1', kind: 'audio', mime: 'audio/webm', width: null, duration_ms: 4200, position: 1, has_thumb: 0 },
+      ]);
+      db.exec(`INSERT INTO media (id, memory_id, kind, source, mime, ext, bytes, position, created_by, created_at)
+               VALUES ('v1', 'm1', 'video', 'upload', 'video/mp4', 'mp4', 1, 2, 'u1', 3)`);
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'media_memory'").get()).toBeTruthy();
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+      // Foreign keys still hold: deleting the memory takes its media along.
+      db.exec("DELETE FROM memories WHERE id = 'm1'");
+      expect(db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

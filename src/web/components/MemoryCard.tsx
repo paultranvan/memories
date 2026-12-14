@@ -17,7 +17,8 @@ export function KindBadge({ kind }: { kind: MemoryKind }) {
 /** A memory in a timeline. `showDate` adds the day in the margin. */
 export function MemoryCard({ memory, caption }: { memory: MemoryDTO; caption?: string }) {
   const { locale } = useI18n();
-  const photos = memory.media.filter((m) => m.kind === 'photo');
+  // Videos are tiles of the grid, among the photos.
+  const photos = memory.media.filter((m) => m.kind === 'photo' || m.kind === 'video');
   const audio = memory.media.filter((m) => m.kind === 'audio');
   const day = Number(memory.occurredOn.slice(8));
   return (

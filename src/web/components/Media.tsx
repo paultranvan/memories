@@ -20,7 +20,27 @@ function aspectRatio(media: MediaDTO): string | undefined {
   return media.width && media.height ? `${media.width} / ${media.height}` : undefined;
 }
 
-/** Thumbnails of a memory's photos: up to four tiles, the rest counted. */
+/**
+ * Image of a video: its poster when the client sent one, over a generic tile
+ * that shows through when there is none. A play badge and the duration sit on top.
+ */
+export function VideoThumb({ media, variant = 'thumb' }: { media: MediaDTO; variant?: 'thumb' | 'preview' }) {
+  const { t } = useI18n();
+  return (
+    <div className="video-thumb" role="img" aria-label={t('video.label')}>
+      <span className="video-generic" aria-hidden="true">
+        <Icon name="video" size={28} />
+      </span>
+      <AuthedImage path={`/media/${media.id}/${variant}`} />
+      <span className="video-badge" aria-hidden="true">
+        <PlayIcon playing={false} />
+        {media.durationMs !== null && <span>{formatDuration(media.durationMs)}</span>}
+      </span>
+    </div>
+  );
+}
+
+/** Thumbnails of a memory's photos and videos: up to four tiles, the rest counted. */
 export function PhotoGrid({ photos }: { photos: MediaDTO[] }) {
   if (photos.length === 0) return null;
   const shown = photos.slice(0, 4);
@@ -33,7 +53,11 @@ export function PhotoGrid({ photos }: { photos: MediaDTO[] }) {
           className="photo-tile"
           style={shown.length === 1 ? { aspectRatio: aspectRatio(p) } : undefined}
         >
-          <AuthedImage path={`/media/${p.id}/${shown.length === 1 ? 'preview' : 'thumb'}`} />
+          {p.kind === 'video' ? (
+            <VideoThumb media={p} variant={shown.length === 1 ? 'preview' : 'thumb'} />
+          ) : (
+            <AuthedImage path={`/media/${p.id}/${shown.length === 1 ? 'preview' : 'thumb'}`} />
+          )}
           {extra > 0 && i === shown.length - 1 && <span className="photo-more">+{extra}</span>}
         </div>
       ))}
@@ -80,6 +104,53 @@ export function PhotoList({ photos }: { photos: MediaDTO[] }) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A video shown by its poster. The file is fetched only when the user asks to
+ * play it: it is protected by the session header, so it goes through an object
+ * URL like audio, never a plain `src` to the API.
+ */
+export function VideoPlayer({ media }: { media: MediaDTO }) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      setUrl(await mediaUrl(`/media/${media.id}/video`));
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className={`video-player ${failed ? 'is-failed' : ''}`} style={{ aspectRatio: aspectRatio(media) ?? '16 / 9' }}>
+      {url && !failed ? (
+        <video src={url} controls playsInline autoPlay onError={() => setFailed(true)} />
+      ) : (
+        <button type="button" className="video-start" onClick={load} disabled={loading} aria-label={t('video.play')}>
+          <span className="video-generic" aria-hidden="true">
+            <Icon name="video" size={36} />
+          </span>
+          <AuthedImage path={`/media/${media.id}/preview`} />
+          <span className="video-play" aria-hidden="true">
+            <PlayIcon playing={false} />
+          </span>
+          {failed ? (
+            <span className="video-status">{t('video.unplayable')}</span>
+          ) : (
+            media.durationMs !== null && <span className="video-status">{formatDuration(media.durationMs)}</span>
+          )}
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -7,9 +7,11 @@ import { Semaphore } from './semaphore';
 // Files of one media item live in `<mediaDir>/<mediaId>/`:
 //   photo: thumb.webp, preview.webp and, for an upload, original.<ext>
 //   audio: audio.<ext>
+//   video: video.<ext> and, when the client sent a poster frame, thumb.webp
+//          and preview.webp made from it
 // The id is a server-generated UUID, so the path never contains user input.
 
-export const VARIANTS = ['thumb', 'preview', 'original', 'audio'] as const;
+export const VARIANTS = ['thumb', 'preview', 'original', 'audio', 'video'] as const;
 export type Variant = (typeof VARIANTS)[number];
 
 const THUMB_PX = 480;
@@ -76,6 +78,12 @@ export interface StoredPhoto {
   height: number;
 }
 
+export interface StoredVideo {
+  mime: string;
+  ext: string;
+  bytes: number;
+}
+
 export interface StoredAudio {
   mime: string;
   ext: string;
@@ -100,6 +108,12 @@ export function variantFile(
     if (variant === 'original' && media.source === 'upload') {
       return { file: `original.${media.ext}`, mime: media.mime };
     }
+    return null;
+  }
+  if (media.kind === 'video') {
+    // Thumb and preview exist only when a poster was sent: a missing file is a 404.
+    if (variant === 'thumb' || variant === 'preview') return { file: `${variant}.webp`, mime: 'image/webp' };
+    if (variant === 'video') return { file: `video.${media.ext}`, mime: media.mime };
     return null;
   }
   if (variant === 'audio') return { file: `audio.${media.ext}`, mime: media.mime };
@@ -169,6 +183,45 @@ export async function storeAudio(
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, `audio.${ext}`), data);
   return { mime: AUDIO_MIME_BY_EXT[ext]!, ext, bytes: data.length };
+}
+
+// Videos are accepted as MP4/QuickTime or WebM only, recognised by their
+// container header rather than by the type the client declares.
+const VIDEO_DECLARED = new Set(['video/mp4', 'video/quicktime', 'video/webm', '', 'application/octet-stream']);
+// HEIF and AVIF images use the same `ftyp` box as MP4: their brands are refused.
+const IMAGE_BRANDS = new Set(['heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1', 'avif', 'avis']);
+const EBML_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+const EBML_DOCTYPE = Buffer.from([0x42, 0x82]);
+
+/** Container of a video file from its first bytes, or null when it is not MP4, QuickTime or WebM. */
+export function sniffVideo(data: Buffer): { mime: string; ext: string } | null {
+  if (data.length >= 12 && data.toString('latin1', 4, 8) === 'ftyp') {
+    const brand = data.toString('latin1', 8, 12);
+    if (IMAGE_BRANDS.has(brand)) return null;
+    return brand === 'qt  ' ? { mime: 'video/quicktime', ext: 'mov' } : { mime: 'video/mp4', ext: 'mp4' };
+  }
+  if (data.length >= 8 && data.subarray(0, 4).equals(EBML_MAGIC)) {
+    // The DocType element (0x4282) sits in the EBML header, within its first bytes.
+    const header = data.subarray(0, 64);
+    const at = header.indexOf(EBML_DOCTYPE);
+    if (at > 0 && header.toString('latin1', at + 3, at + 7) === 'webm') return { mime: 'video/webm', ext: 'webm' };
+  }
+  return null;
+}
+
+export async function storeVideo(
+  mediaDir: string,
+  mediaId: string,
+  data: Buffer,
+  declaredMime: string,
+): Promise<StoredVideo> {
+  const declared = declaredMime.split(';')[0]!.trim().toLowerCase();
+  const format = VIDEO_DECLARED.has(declared) ? sniffVideo(data) : null;
+  if (!format) throw new ApiError(415, 'unsupported_video');
+  const dir = mediaDirOf(mediaDir, mediaId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, `video.${format.ext}`), data);
+  return { ...format, bytes: data.length };
 }
 
 export async function removeMediaFiles(mediaDir: string, mediaId: string): Promise<void> {

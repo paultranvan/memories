@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import type { MemoryDTO } from '../../shared/api';
 import { api, ApiError } from '../api';
 import { Icon } from '../components/Icon';
-import { AudioPlayer, PhotoList } from '../components/Media';
+import { AudioPlayer, PhotoList, VideoPlayer } from '../components/Media';
 import { KindBadge } from '../components/MemoryCard';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
@@ -38,6 +38,7 @@ export function MemoryDetail() {
 
   const photos = memory?.media.filter((m) => m.kind === 'photo') ?? [];
   const audio = memory?.media.filter((m) => m.kind === 'audio') ?? [];
+  const videos = memory?.media.filter((m) => m.kind === 'video') ?? [];
 
   return (
     <Page
@@ -79,6 +80,9 @@ export function MemoryDetail() {
           {memory.body && <p className={memory.kind === 'quote' ? 'detail-quote' : 'detail-body'}>{memory.body}</p>}
           {audio.map((a) => (
             <AudioPlayer key={a.id} src={{ path: `/media/${a.id}/audio` }} durationMs={a.durationMs} />
+          ))}
+          {videos.map((v) => (
+            <VideoPlayer key={v.id} media={v} />
           ))}
           <PhotoList photos={photos} />
           <footer className="detail-footer">

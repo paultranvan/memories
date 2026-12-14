@@ -31,7 +31,7 @@ const listSchema = z.object({
   q: z.string().max(200).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
-  media: z.enum(['photo', 'audio']).optional(),
+  media: z.enum(['photo', 'audio', 'video']).optional(),
   cursor: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}_\d+$/)
