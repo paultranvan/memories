@@ -4,7 +4,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { secureHeaders } from 'hono/secure-headers';
-import { buildApp, buildContext } from './app';
+import { buildApp, buildContext, HTTP_SERVER_OPTIONS } from './app';
 import { loadEnv } from './env';
 
 const env = loadEnv();
@@ -38,7 +38,7 @@ if (existsSync(path.join(webDir, 'index.html'))) {
   app.get('/', async (c) => c.html(await readFile(path.join(webDir, 'index.html'), 'utf8')));
 }
 
-const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port }, (info) => {
+const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port, serverOptions: HTTP_SERVER_OPTIONS }, (info) => {
   console.log(`memories ${ctx.version} listening on http://${info.address}:${info.port} (${env.nodeEnv})`);
 });
 

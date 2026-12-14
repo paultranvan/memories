@@ -41,6 +41,7 @@ export function publicAuthRoutes(ctx: AppContext): Hono<HonoEnv> {
       name: 'memories',
       version: ctx.version,
       registration: userCount(ctx) === 0 ? 'bootstrap' : ctx.env.registration,
+      maxUploadBytes: ctx.env.maxUploadBytes,
     };
     return c.json(meta);
   });

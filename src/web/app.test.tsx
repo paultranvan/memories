@@ -226,6 +226,43 @@ describe('the app, from first launch to a shared memory', () => {
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memories').get()).toEqual({ n: 1 });
   });
 
+  it('refuses a file above the server limit when chosen, and says when sending a file fails', async () => {
+    t.close();
+    t = createTestApp({ registration: 'invite', maxUploadBytes: 1024 * 1024 });
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    localStorage.setItem('memories.token', alex.token);
+    URL.createObjectURL = (obj: Blob | MediaSource) => `blob:${obj instanceof File ? obj.name : 'fetched'}`;
+    URL.revokeObjectURL = () => {};
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      // A proxy or a cut connection drops the upload: no HTTP answer at all.
+      if (init?.body instanceof FormData) return Promise.reject(new TypeError('Failed to fetch'));
+      return route(input, init);
+    });
+
+    window.location.hash = `#/n/${nb.id}/new`;
+    await start();
+    await waitFor(() => expect(sent).toContain('GET /api/meta'));
+    const videos = document.querySelector<HTMLInputElement>('input[type=file][accept="video/*"]')!;
+    const big = new File([new Uint8Array(2 * 1024 * 1024)], 'film.mp4', { type: 'video/mp4' });
+    chooseFiles(videos, [big]);
+    expect(await screen.findByText('« film.mp4 » est trop volumineux : 1 Mo au maximum.')).toBeTruthy();
+    expect(document.querySelectorAll('.editor-photo')).toHaveLength(0);
+
+    // A photo under the limit is kept; when sending it fails, the message does not blame the server.
+    const gallery = document.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][multiple]')!;
+    chooseFiles(gallery, [new File([new Uint8Array(1000)], 'small.png', { type: 'image/png' })]);
+    await waitFor(() => expect(document.querySelectorAll('.editor-photo')).toHaveLength(1));
+    await type('Titre', 'Plage');
+    await click('Enregistrer');
+    expect(await screen.findByText(/L'envoi d'un fichier a échoué/)).toBeTruthy();
+    expect(screen.queryByText('Le serveur est injoignable. Vérifiez la connexion.')).toBeNull();
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memories').get()).toEqual({ n: 1 });
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
   it('refuses a wrong password with a readable message', async () => {
     await t.register('alex');
     await start();
