@@ -52,6 +52,11 @@ The app asks for the address of the server at first launch
 over HTTPS: Android refuses clear-text traffic. CI builds a debug APK for every
 commit of `main`.
 
+A tag `vX.Y.Z` builds a signed release APK and sends it to the testers of
+Firebase App Distribution (`.github/workflows/distribute.yml`, which lists the
+secrets it needs). The version code is `X*10000 + Y*100 + Z`. The release key
+must never change: Android refuses an update signed with another key.
+
 The SDK needs `platform-tools`, `platforms;android-37.0` and
 `build-tools;36.0.0`; with the licences accepted, Gradle fetches what is missing.
 

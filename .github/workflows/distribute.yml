@@ -1,0 +1,131 @@
+name: Distribute
+
+# Builds a signed release APK and sends it to the "testers" group of Firebase
+# App Distribution; testers install it from the Firebase App Tester app.
+#
+# Triggers: a tag like v1.2.3, or a manual run from the Actions tab.
+#
+# Repository settings (Settings -> Secrets and variables -> Actions):
+#   secrets
+#     FIREBASE_APP_ID            Android app id, 1:<number>:android:<hex>
+#     FIREBASE_TOKEN             from `firebase login:ci`
+#     ANDROID_KEYSTORE_BASE64    base64 of the release keystore
+#     ANDROID_KEYSTORE_PASSWORD
+#     ANDROID_KEY_ALIAS
+#     ANDROID_KEY_PASSWORD
+#   variables
+#     DEFAULT_SERVER             server address prefilled at first launch
+#
+# The keystore must never change: Android refuses an update signed by another key.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version to build, like v1.2.3 (defaults to the current ref)
+        required: false
+      notes:
+        description: Release notes (defaults to the latest commit subject)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribute-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TESTER_GROUP: testers
+  # Pinned: this job holds the signing key and the Firebase token.
+  FIREBASE_TOOLS_VERSION: 15.35.0
+
+jobs:
+  distribute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Version from the tag
+        id: version
+        env:
+          # Through the environment: a ref name is untrusted text, never shell source.
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "'$TAG' is not a version tag like v1.2.3" >&2; exit 1
+          fi
+          NAME="${TAG#v}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "$NAME"
+          if [ "$MINOR" -gt 99 ] || [ "$PATCH" -gt 99 ]; then
+            echo "minor and patch must stay below 100" >&2; exit 1
+          fi
+          CODE=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
+          if [ "$CODE" -le 0 ]; then echo "version code must be positive" >&2; exit 1; fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+      - name: Build the web app and copy it into the Android project
+        env:
+          VITE_DEFAULT_SERVER: ${{ vars.DEFAULT_SERVER }}
+        run: npm run android:sync
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode the keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "ANDROID_KEYSTORE_BASE64 is not set" >&2; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
+      - name: Build the signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: ./gradlew assembleRelease
+
+      - name: Check the signature
+        run: |
+          rm -f "$RUNNER_TEMP/release.keystore"
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "no signed APK at $APK (unsigned builds are named app-release-unsigned.apk)" >&2; exit 1; }
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          "$APKSIGNER" verify --print-certs "$APK" | grep -i "SHA-256"
+
+      - name: Send to Firebase App Distribution
+        env:
+          # Read from the environment by firebase-tools: not on the command line.
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          NOTES="${INPUT_NOTES:-$(git log -1 --pretty=%s)}"
+          npx -y "firebase-tools@$FIREBASE_TOOLS_VERSION" appdistribution:distribute \
+            android/app/build/outputs/apk/release/app-release.apk \
+            --app "$FIREBASE_APP_ID" \
+            --groups "$TESTER_GROUP" \
+            --release-notes "$NOTES"
