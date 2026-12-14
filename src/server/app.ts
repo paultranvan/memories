@@ -21,6 +21,15 @@ export const VERSION = '0.1.0';
 
 const JSON_LIMIT = 64 * 1024;
 
+/**
+ * Options of the Node HTTP server. Node cuts a request that takes more than
+ * five minutes to arrive (408, then the connection is closed): a phone
+ * sending a large video on a slow uplink often takes longer, and the client
+ * then sees a dropped connection instead of an answer. Uploads get half an
+ * hour; headers must still arrive within Node's default minute.
+ */
+export const HTTP_SERVER_OPTIONS = { requestTimeout: 30 * 60 * 1000 } as const;
+
 export function buildContext(env: Env): AppContext {
   mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
   const mediaDir = path.join(env.dataDir, 'media');

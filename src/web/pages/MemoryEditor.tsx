@@ -54,6 +54,20 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const videoInput = useRef<HTMLInputElement | null>(null);
   const [probing, setProbing] = useState(0);
   const savedId = useRef<string | null>(mode === 'edit' ? id : null);
+  // The server's upload limit: a larger file is refused when chosen, never sent.
+  const [maxUploadBytes, setMaxUploadBytes] = useState<number | null>(null);
+
+  useEffect(() => {
+    api.meta().then((m) => setMaxUploadBytes(m.maxUploadBytes), () => {});
+  }, []);
+
+  /** Whether a chosen file can be sent; says why not when it cannot. */
+  function fits(file: Blob): boolean {
+    if (maxUploadBytes === null || file.size <= maxUploadBytes) return true;
+    const name = file instanceof File && file.name ? file.name : t('audio.recording');
+    setError(t('error.fileTooLarge', { name, max: Math.floor(maxUploadBytes / (1024 * 1024)) }));
+    return false;
+  }
 
   useEffect(() => {
     if (mode !== 'edit') return;
@@ -106,7 +120,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   function addPhotos(files: FileList | null) {
     // A FileList is live: the input is reset right after this call, which empties
     // it before React runs the updater below. Copy the files and build the items now.
-    const added = Array.from(files ?? [], (file) => ({
+    const added = Array.from(files ?? []).filter(fits).map((file) => ({
       key: nextKey(),
       type: 'photo' as const,
       file,
@@ -118,13 +132,14 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   function addAudio(recording: Recording | File) {
     const blob = recording instanceof File ? recording : recording.blob;
     const durationMs = recording instanceof File ? undefined : recording.durationMs;
+    if (!fits(blob)) return;
     setPending((prev) => [...prev, { key: nextKey(), type: 'audio', blob, url: URL.createObjectURL(blob), durationMs }]);
   }
 
   // Each video is read locally first (duration, size, poster frame); a video
   // that cannot be read is still added, without them.
   async function addVideos(files: File[]) {
-    for (const file of files) {
+    for (const file of files.filter(fits)) {
       setProbing((n) => n + 1);
       try {
         const meta = await probeVideo(file);
@@ -155,6 +170,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
     }
     setError(null);
     setProgress(t('memory.saving'));
+    let sending = false;
     const input = { kind, title: title.trim(), body: body.trim(), occurredOn, tags: tagInput.trim() ? [...tags, tagInput.trim()] : tags };
     try {
       // If a first attempt created the memory and then failed on a file, a
@@ -174,11 +190,13 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
       let done = 0;
       for (const item of uploads) {
         setProgress(t('memory.uploading', { done: ++done, total: uploads.length }));
+        sending = true;
         if (item.type === 'photo') await api.uploadMedia(memory.id, item.file, 'photo');
         else if (item.type === 'audio') await api.uploadMedia(memory.id, item.blob, 'audio', item.durationMs);
         else if (item.type === 'video') await api.uploadVideo(memory.id, item.file, item.meta);
         // Sent: a retry must not send it twice.
         setPending((prev) => prev.filter((p) => p.key !== item.key));
+        sending = false;
       }
       if (links.length > 0) {
         setProgress(t('memory.linking'));
@@ -188,7 +206,10 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
       navigate(`/m/${memory.id}`, { replace: true });
     } catch (err) {
       setProgress(null);
-      setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
+      const code = err instanceof ApiError ? err.code : 'generic';
+      // The memory itself was saved, so the server answers: a file that could
+      // not be sent (too large for a proxy, a cut connection) is not "server down".
+      setError(sending && code === 'network' ? t('error.uploadFailed') : errorMessage(t, code));
     }
   }
 

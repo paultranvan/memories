@@ -15,6 +15,8 @@ export interface ServerMeta {
   version: string;
   /** bootstrap: no account exists yet, the first one can be created freely. */
   registration: 'open' | 'invite' | 'bootstrap';
+  /** Largest file the server accepts in one upload, in bytes (for a video, with its poster). */
+  maxUploadBytes: number;
 }
 
 export interface UserDTO {
