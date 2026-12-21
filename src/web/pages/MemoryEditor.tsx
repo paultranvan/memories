@@ -9,6 +9,7 @@ import { AudioPlayer, AuthedImage, VideoThumb } from '../components/Media';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
 import { formatDuration, today } from '../lib/dates';
+import type { VideoCompressionFailure } from '../lib/compress-video';
 import { probeVideo } from '../lib/video';
 import { invalidateTimeline } from './Timeline';
 
@@ -53,6 +54,9 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const audioInput = useRef<HTMLInputElement | null>(null);
   const videoInput = useRef<HTMLInputElement | null>(null);
   const [probing, setProbing] = useState(0);
+  // The video being compressed before it joins the form, and how far along it is.
+  const [compressing, setCompressing] = useState<{ name: string; percent: number } | null>(null);
+  const compression = useRef<AbortController | null>(null);
   const savedId = useRef<string | null>(mode === 'edit' ? id : null);
   // The server's upload limit: a larger file is refused when chosen, never sent.
   const [maxUploadBytes, setMaxUploadBytes] = useState<number | null>(null);
@@ -95,11 +99,12 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
     api.immichStatus().then((s) => setImmichConnected(s.connected), () => {});
   }, []);
 
-  // Local previews are released when the form goes away.
+  // Local previews are released when the form goes away, and a compression under way is stopped.
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
   useEffect(
     () => () => {
+      compression.current?.abort();
       for (const p of pendingRef.current) if (p.type !== 'immich' && p.url) URL.revokeObjectURL(p.url);
     },
     [],
@@ -136,19 +141,57 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
     setPending((prev) => [...prev, { key: nextKey(), type: 'audio', blob, url: URL.createObjectURL(blob), durationMs }]);
   }
 
-  // Each video is read locally first (duration, size, poster frame); a video
-  // that cannot be read is still added, without them.
+  // Each video is compressed on the device, then read (duration, size, poster
+  // frame) before it joins the form. One that the device cannot compress is
+  // refused; one whose poster cannot be drawn is still added, without it.
   async function addVideos(files: File[]) {
-    for (const file of files.filter(fits)) {
-      setProbing((n) => n + 1);
-      try {
-        const meta = await probeVideo(file);
-        const url = meta.poster ? URL.createObjectURL(meta.poster) : '';
-        setPending((prev) => [...prev, { key: nextKey(), type: 'video', file, url, meta }]);
-      } finally {
-        setProbing((n) => n - 1);
+    if (files.length === 0) return;
+    const { signal } = (compression.current = new AbortController());
+    setProbing((n) => n + 1);
+    try {
+      // The encoder is a large module, fetched the first time a video is chosen.
+      const { compressVideo } = await import('../lib/compress-video').catch(() => ({ compressVideo: null }));
+      if (!compressVideo) {
+        setError(t('error.network'));
+        return;
       }
+      for (const file of files) {
+        if (signal.aborted) return;
+        const name = file.name || t('video.label');
+        setCompressing({ name, percent: 0 });
+        try {
+          const light = await compressVideo(file, {
+            maxBytes: maxUploadBytes,
+            signal,
+            onProgress: (ratio) => {
+              const percent = Math.floor(ratio * 100);
+              setCompressing((now) => (now && now.percent === percent ? now : { name, percent }));
+            },
+          });
+          if (!fits(light.file)) continue;
+          const meta = await probeVideo(light.file);
+          meta.durationMs ??= light.durationMs;
+          if (signal.aborted) return;
+          const url = meta.poster ? URL.createObjectURL(meta.poster) : '';
+          setPending((prev) => [...prev, { key: nextKey(), type: 'video', file: light.file, url, meta }]);
+        } catch (err) {
+          const reason: VideoCompressionFailure = (err as { reason?: VideoCompressionFailure }).reason ?? 'unsupported';
+          if (reason === 'canceled') return;
+          if (reason === 'too_long') setError(t('error.videoTooLong', { name, max: Math.floor((maxUploadBytes ?? 0) / (1024 * 1024)) }));
+          else setError(t(reason === 'unreadable' ? 'error.videoUnreadable' : 'error.videoNotCompressed', { name }));
+        }
+      }
+    } finally {
+      setProbing((n) => n - 1);
+      setCompressing(null);
+      if (compression.current?.signal === signal) compression.current = null;
     }
+  }
+
+  function cancelCompression() {
+    compression.current?.abort();
+    compression.current = null;
+    setCompressing(null);
   }
 
   function dropPending(key: string) {
@@ -334,6 +377,15 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
               )}
             </div>
           )}
+          {compressing && (
+            <div className="editor-compressing" role="status">
+              <span>{t('video.compressing', compressing)}</span>
+              <progress max={100} value={compressing.percent} />
+              <button type="button" className="link-button" onClick={cancelCompression}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          )}
           <div className="button-row">
             {canTakePhoto && (
               <button type="button" className="button button-soft" onClick={() => cameraInput.current?.click()}>
@@ -343,7 +395,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
             <button type="button" className="button button-soft" onClick={() => photoInput.current?.click()}>
               <Icon name="photo" size={18} /> {t('memory.addPhoto')}
             </button>
-            <button type="button" className="button button-soft" onClick={() => videoInput.current?.click()}>
+            <button type="button" className="button button-soft" disabled={compressing !== null} onClick={() => videoInput.current?.click()}>
               <Icon name="video" size={18} /> {t('memory.addVideo')}
             </button>
             {immichConnected && (

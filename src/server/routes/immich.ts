@@ -122,7 +122,7 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
       const { data } = await client.thumbnail(assetId, 'preview');
       const id = randomUUID();
       try {
-        const stored = await storePhoto(ctx.mediaDir, id, data, false);
+        const stored = await storePhoto(ctx.mediaDir, id, data);
         created.push(
           insertMedia(
             ctx,

@@ -38,10 +38,18 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
     with zod; the address is checked in the connection's own DNS lookup.
   - `login-limiter.ts`, `client-address.ts`: attempts are counted per client
     address (from `X-Forwarded-For` behind a local proxy), per account and both.
-  - `media-store.ts`: files on disk, thumbnails and previews with sharp.
+  - `media-store.ts`: files on disk, thumbnails and previews with sharp. Disk
+    space is scarce: a photo is kept as preview and thumbnail only, never as
+    received.
+  - `prune-originals.ts`: `npm run media:prune`, a second build entry that
+    deletes the originals kept by versions up to 0.1.2.
 - `src/web/`: React client, hash router, hand-written CSS (`styles.css`).
   - `api.ts`: fetch client; the session token is a bearer header, so protected
     images and audio are fetched as blobs (`lib/media.ts`), not `<img src>`.
+  - `lib/compress-video.ts`: videos are re-encoded in the browser (Mediabunny
+    over WebCodecs) before upload, and refused when the device cannot. Loaded
+    on demand; its workers need `worker-src blob:` in the CSP of `index.ts`.
+    It only runs in a real browser: the client tests stand in for it.
   - `i18n/fr.ts` defines the message keys; `en.ts` must provide the same ones.
 - `android/`: Capacitor project, committed. `npm run android:sync` refreshes it.
 

@@ -1118,6 +1118,26 @@ textarea:focus-visible {
   flex: 1;
 }
 
+.editor-compressing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.editor-compressing span {
+  overflow-wrap: anywhere;
+}
+
+.editor-compressing progress {
+  flex: 1;
+  min-width: 80px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
 .tag-editor {
   display: flex;
   flex-wrap: wrap;

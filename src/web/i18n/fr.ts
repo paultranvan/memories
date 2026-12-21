@@ -132,6 +132,7 @@ export const fr = {
   'video.play': 'Lire la vidéo',
   'video.unplayable': 'Vidéo illisible',
   'video.label': 'Vidéo',
+  'video.compressing': 'Compression de « {name} »… {percent} %',
 
   'immich.pickerTitle': 'Photos Immich',
   'immich.range.week': '± 3 jours',
@@ -180,6 +181,9 @@ export const fr = {
   'error.too_large': 'Ce fichier est trop volumineux.',
   'error.fileTooLarge': '« {name} » est trop volumineux : {max} Mo au maximum.',
   'error.uploadFailed': "L'envoi d'un fichier a échoué. Il est peut-être trop volumineux, ou la connexion a été coupée. Le souvenir est enregistré : réessayez pour envoyer les fichiers restants.",
+  'error.videoUnreadable': "« {name} » est illisible ou son format n'est pas pris en charge.",
+  'error.videoNotCompressed': "Cet appareil ne peut pas compresser « {name} » : la vidéo n'a pas été ajoutée.",
+  'error.videoTooLong': '« {name} » est trop longue : même compressée, elle dépasserait {max} Mo.',
   'error.unsupported_image': "Ce format d'image n'est pas pris en charge.",
   'error.unsupported_audio': "Ce format audio n'est pas pris en charge.",
   'error.unsupported_video': "Ce format de vidéo n'est pas pris en charge (MP4, MOV ou WebM).",

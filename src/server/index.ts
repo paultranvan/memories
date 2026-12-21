@@ -21,6 +21,8 @@ if (existsSync(path.join(webDir, 'index.html'))) {
         defaultSrc: ["'self'"],
         imgSrc: ["'self'", 'blob:', 'data:'],
         mediaSrc: ["'self'", 'blob:'],
+        // The video encoder of the web app (Mediabunny) starts its workers from blob: URLs.
+        workerSrc: ["'self'", 'blob:'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         fontSrc: ["'self'", 'data:'],
         connectSrc: ["'self'"],
