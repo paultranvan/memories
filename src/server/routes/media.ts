@@ -119,12 +119,12 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
       };
       try {
         if (fields.kind === 'photo') {
-          const stored = await storePhoto(ctx.mediaDir, id, data, true);
+          const stored = await storePhoto(ctx.mediaDir, id, data);
           return c.json(insertMedia(ctx, { ...base, kind: 'photo', ...stored, duration_ms: null }, user.id), 201);
         }
         if (fields.kind === 'video') {
           const stored = await storeVideo(ctx.mediaDir, id, data, file.type);
-          const frame = poster ? await storePhoto(ctx.mediaDir, id, Buffer.from(await poster.arrayBuffer()), false) : null;
+          const frame = poster ? await storePhoto(ctx.mediaDir, id, Buffer.from(await poster.arrayBuffer())) : null;
           const row = {
             ...base,
             kind: 'video' as const,

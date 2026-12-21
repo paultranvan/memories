@@ -247,8 +247,6 @@ describe('immich photos', () => {
     const preview = await t.call('GET', `/api/media/${media!.id}/preview`, { token: sam.token });
     expect(preview.status).toBe(200);
     expect((await sharp(Buffer.from(await preview.arrayBuffer())).metadata()).width).toBe(1440);
-    // No original is kept for an Immich photo.
-    expect((await t.call('GET', `/api/media/${media!.id}/original`, { token: sam.token })).status).toBe(404);
     // Sam has no Immich connection of her own.
     expect((await t.call('POST', `/api/memories/${m.id}/media/immich`, { token: sam.token, body: { assetIds: [ASSET] } })).status).toBe(409);
   });

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -11,6 +11,7 @@ import { loginLimits, RateLimiter } from './login-limiter';
 import { loadEnv } from './env';
 import { openDb } from './db';
 import { MIGRATIONS } from './migrations';
+import { pruneOriginals } from './prune-originals';
 import { createTestApp, type TestApp } from './test-helpers';
 
 let t: TestApp;
@@ -376,7 +377,9 @@ describe('media', () => {
     expect(thumb.headers.get('content-type')).toBe('image/webp');
     expect(thumb.headers.get('x-content-type-options')).toBe('nosniff');
     expect((await sharp(Buffer.from(await thumb.arrayBuffer())).metadata()).width).toBe(480);
-    expect((await t.call('GET', `/api/media/${media.id}/original`, { token: alex.token })).headers.get('content-type')).toBe('image/jpeg');
+    // The file received is not kept: only the thumbnail and the preview are on disk.
+    expect(readdirSync(path.join(t.ctx.mediaDir, media.id)).sort()).toEqual(['preview.webp', 'thumb.webp']);
+    expect((await t.call('GET', `/api/media/${media.id}/original`, { token: alex.token })).status).toBe(400);
 
     expect((await t.call('GET', `/api/media/${media.id}/thumb`, { token: eve.token })).status).toBe(404);
     expect((await t.call('GET', `/api/media/${media.id}/thumb`)).status).toBe(401);
@@ -388,6 +391,37 @@ describe('media', () => {
     expect(summary[0]!.coverMediaId).toBe(media.id);
     expect((await list(alex.token, nb.id, '?media=photo')).items).toHaveLength(1);
     expect((await list(alex.token, nb.id, '?media=audio')).items).toHaveLength(0);
+  });
+
+  it('reports, then deletes on request, the originals kept by earlier versions', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const photos: MediaDTO[] = [];
+    for (let i = 0; i < 3; i++) photos.push((await (await upload(token, m.id, await jpeg(), { kind: 'photo' })).json()) as MediaDTO);
+    const [a, b, c] = photos.map((p) => path.join(t.ctx.mediaDir, p.id));
+    // As an earlier version left them: the file received, and its size in the row.
+    writeFileSync(path.join(a!, 'original.jpg'), new Uint8Array(5000));
+    writeFileSync(path.join(b!, 'original.heic'), new Uint8Array(3000));
+    t.ctx.db.prepare('UPDATE media SET bytes = 5000 WHERE id = ?').run(photos[0]!.id);
+    // A photo whose preview is gone keeps its original, its only copy.
+    writeFileSync(path.join(c!, 'original.png'), new Uint8Array(700));
+    rmSync(path.join(c!, 'preview.webp'));
+    const dataDir = path.dirname(t.ctx.mediaDir);
+
+    expect(pruneOriginals(dataDir, false)).toEqual({ photos: 2, bytes: 8000, skipped: 1, deleted: false });
+    expect(existsSync(path.join(a!, 'original.jpg'))).toBe(true);
+
+    expect(pruneOriginals(dataDir, true)).toEqual({ photos: 2, bytes: 8000, skipped: 1, deleted: true });
+    expect(readdirSync(a!).sort()).toEqual(['preview.webp', 'thumb.webp']);
+    expect(readdirSync(b!).sort()).toEqual(['preview.webp', 'thumb.webp']);
+    expect(readdirSync(c!).sort()).toEqual(['original.png', 'thumb.webp']);
+    const preview = await t.call('GET', `/api/media/${photos[0]!.id}/preview`, { token });
+    expect(preview.status).toBe(200);
+    expect(t.ctx.db.prepare('SELECT bytes FROM media WHERE id = ?').get(photos[0]!.id)).toEqual({
+      bytes: (await preview.arrayBuffer()).byteLength,
+    });
+    expect(pruneOriginals(dataDir, true)).toEqual({ photos: 0, bytes: 0, skipped: 1, deleted: true });
   });
 
   it('stores an audio recording with its duration', async () => {
@@ -550,7 +584,6 @@ describe('videos', () => {
       expect(thumb.status).toBe(200);
       expect(thumb.headers.get('content-type')).toBe('image/webp');
       expect((await t.call('GET', `/api/media/${media.id}/preview`, { token: alex.token })).status).toBe(200);
-      expect((await t.call('GET', `/api/media/${media.id}/original`, { token: alex.token })).status).toBe(404);
 
       expect((await t.call('GET', `/api/media/${media.id}/video`, { token: eve.token })).status).toBe(404);
       expect((await t.call('GET', `/api/media/${media.id}/video`)).status).toBe(401);

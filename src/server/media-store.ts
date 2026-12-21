@@ -5,13 +5,14 @@ import { ApiError } from './context';
 import { Semaphore } from './semaphore';
 
 // Files of one media item live in `<mediaDir>/<mediaId>/`:
-//   photo: thumb.webp, preview.webp and, for an upload, original.<ext>
+//   photo: thumb.webp and preview.webp. The file received is not kept: disk
+//          space is scarce, and the app only ever shows these two.
 //   audio: audio.<ext>
 //   video: video.<ext> and, when the client sent a poster frame, thumb.webp
 //          and preview.webp made from it
 // The id is a server-generated UUID, so the path never contains user input.
 
-export const VARIANTS = ['thumb', 'preview', 'original', 'audio', 'video'] as const;
+export const VARIANTS = ['thumb', 'preview', 'audio', 'video'] as const;
 export type Variant = (typeof VARIANTS)[number];
 
 const THUMB_PX = 480;
@@ -71,8 +72,10 @@ const AUDIO_MIME_BY_EXT: Record<string, string> = {
 };
 
 export interface StoredPhoto {
+  /** Format of the image received; what is stored is always WebP. */
   mime: string;
   ext: string;
+  /** Size of the preview, the larger of the two files kept. */
   bytes: number;
   width: number;
   height: number;
@@ -100,14 +103,11 @@ export function mediaDirOf(mediaDir: string, mediaId: string): string {
 
 /** File name and content type of a variant, or null when the item has no such variant. */
 export function variantFile(
-  media: { kind: string; source: string; mime: string; ext: string },
+  media: { kind: string; mime: string; ext: string },
   variant: Variant,
 ): { file: string; mime: string } | null {
   if (media.kind === 'photo') {
     if (variant === 'thumb' || variant === 'preview') return { file: `${variant}.webp`, mime: 'image/webp' };
-    if (variant === 'original' && media.source === 'upload') {
-      return { file: `original.${media.ext}`, mime: media.mime };
-    }
     return null;
   }
   if (media.kind === 'video') {
@@ -120,16 +120,8 @@ export function variantFile(
   return null;
 }
 
-/**
- * Decodes an image, writes a thumbnail and a preview (EXIF orientation applied)
- * and, when `keepOriginal`, the untouched file.
- */
-export async function storePhoto(
-  mediaDir: string,
-  mediaId: string,
-  data: Buffer,
-  keepOriginal: boolean,
-): Promise<StoredPhoto> {
+/** Decodes an image and writes a thumbnail and a preview of it (EXIF orientation applied). */
+export async function storePhoto(mediaDir: string, mediaId: string, data: Buffer): Promise<StoredPhoto> {
   let format: { mime: string; ext: string } | undefined;
   let thumb: Buffer;
   let preview: { data: Buffer; info: OutputInfo };
@@ -161,11 +153,10 @@ export async function storePhoto(
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'thumb.webp'), thumb);
   await writeFile(path.join(dir, 'preview.webp'), preview.data);
-  if (keepOriginal) await writeFile(path.join(dir, `original.${format.ext}`), data);
   return {
     mime: format.mime,
     ext: format.ext,
-    bytes: keepOriginal ? data.length : preview.data.length,
+    bytes: preview.data.length,
     width: preview.info.width,
     height: preview.info.height,
   };

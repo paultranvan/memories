@@ -12,6 +12,8 @@ milestones. Text, photos and voice recordings, in notebooks that several people
 - **Photos** are uploaded directly or linked from an [Immich](https://immich.app)
   library. A linked photo keeps its original in Immich; a preview is copied
   here so that every member sees it, with or without an Immich account.
+- **Videos** are compressed on the phone or in the browser before they are
+  sent (720p, about 15 MB per minute).
 - **"On this day"** brings back the memories of the same day in earlier years.
 - French and English interface.
 
@@ -114,4 +116,24 @@ accepts `http://`.
 ## Data
 
 Everything lives in `DATA_DIR` (default `./data`): `memories.db` (SQLite) and
-`media/`, one folder per photo or recording. Back up the whole folder.
+`media/`, one folder per photo, video or recording. Back up the whole folder.
+
+Disk space is spared where it can be:
+
+- A photo is kept as a preview (2048 px, WebP) and a thumbnail; the file
+  received is not stored. Keep your originals elsewhere (your phone, Immich).
+- A video is re-encoded by the app before it is sent: 720p at 2 Mbit/s, in MP4
+  (H.264) or, where the browser cannot encode that, WebM (VP9). A device that
+  cannot encode refuses the video instead of sending the heavy file. The
+  server stores what it receives, up to `MAX_UPLOAD_MB`.
+
+Versions up to 0.1.2 kept the original of every uploaded photo. To see what
+these take, then delete them, with the environment of the server:
+
+```bash
+npm run media:prune              # reports, deletes nothing
+npm run media:prune -- --delete  # deletes the originals for good
+```
+
+Previews and thumbnails are untouched. Take a backup first if these files are
+your only copy of the photos.

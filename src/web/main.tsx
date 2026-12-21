@@ -62,7 +62,9 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
+// Exported so that the tests can unmount the app between two cases.
+export const root = createRoot(document.getElementById('root')!);
+root.render(
   <StrictMode>
     <AuthProvider>
       <HashRouter>

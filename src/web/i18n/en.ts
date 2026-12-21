@@ -132,6 +132,7 @@ export const en: Record<MessageKey, string> = {
   'video.play': 'Play video',
   'video.unplayable': 'Video cannot be played',
   'video.label': 'Video',
+  'video.compressing': 'Compressing “{name}”… {percent}%',
 
   'immich.pickerTitle': 'Immich photos',
   'immich.range.week': '± 3 days',
@@ -180,6 +181,9 @@ export const en: Record<MessageKey, string> = {
   'error.too_large': 'This file is too large.',
   'error.fileTooLarge': '“{name}” is too large: {max} MB at most.',
   'error.uploadFailed': 'Sending a file failed. It may be too large, or the connection was cut. The memory is saved: try again to send the remaining files.',
+  'error.videoUnreadable': '“{name}” cannot be read, or its format is not supported.',
+  'error.videoNotCompressed': 'This device cannot compress “{name}”: the video was not added.',
+  'error.videoTooLong': '“{name}” is too long: even compressed, it would exceed {max} MB.',
   'error.unsupported_image': 'This image format is not supported.',
   'error.unsupported_audio': 'This audio format is not supported.',
   'error.unsupported_video': 'This video format is not supported (MP4, MOV or WebM).',

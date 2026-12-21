@@ -18,6 +18,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // An app left mounted would keep following the address bar and the session of the next test.
+  mounted?.unmount();
+  mounted = null;
   cleanup();
   vi.unstubAllGlobals();
   t.close();
@@ -70,11 +73,14 @@ function readBlob(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
+let mounted: { unmount: () => void } | null = null;
+
 async function start(): Promise<void> {
+  mounted?.unmount();
   document.body.innerHTML = '<div id="root"></div>';
   // jsdom reports English; the suite reads the French interface.
   localStorage.setItem('memories.locale', 'fr');
-  await import('./main');
+  mounted = (await import('./main')).root;
 }
 
 const field = (label: string | RegExp) => screen.findByLabelText(label);
@@ -245,14 +251,13 @@ describe('the app, from first launch to a shared memory', () => {
     window.location.hash = `#/n/${nb.id}/new`;
     await start();
     await waitFor(() => expect(sent).toContain('GET /api/meta'));
-    const videos = document.querySelector<HTMLInputElement>('input[type=file][accept="video/*"]')!;
-    const big = new File([new Uint8Array(2 * 1024 * 1024)], 'film.mp4', { type: 'video/mp4' });
-    chooseFiles(videos, [big]);
-    expect(await screen.findByText('« film.mp4 » est trop volumineux : 1 Mo au maximum.')).toBeTruthy();
+    const gallery = document.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][multiple]')!;
+    const big = new File([new Uint8Array(2 * 1024 * 1024)], 'scan.png', { type: 'image/png' });
+    chooseFiles(gallery, [big]);
+    expect(await screen.findByText('« scan.png » est trop volumineux : 1 Mo au maximum.')).toBeTruthy();
     expect(document.querySelectorAll('.editor-photo')).toHaveLength(0);
 
     // A photo under the limit is kept; when sending it fails, the message does not blame the server.
-    const gallery = document.querySelector<HTMLInputElement>('input[type=file][accept="image/*"][multiple]')!;
     chooseFiles(gallery, [new File([new Uint8Array(1000)], 'small.png', { type: 'image/png' })]);
     await waitFor(() => expect(document.querySelectorAll('.editor-photo')).toHaveLength(1));
     await type('Titre', 'Plage');
@@ -261,6 +266,86 @@ describe('the app, from first launch to a shared memory', () => {
     expect(screen.queryByText('Le serveur est injoignable. Vérifiez la connexion.')).toBeNull();
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memories').get()).toEqual({ n: 1 });
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM media').get()).toEqual({ n: 0 });
+  });
+
+  it('compresses a video on the device before sending it, and refuses one it cannot compress', async () => {
+    t.close();
+    t = createTestApp({ registration: 'invite', maxUploadBytes: 1024 * 1024 });
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    localStorage.setItem('memories.token', alex.token);
+    URL.createObjectURL = () => 'blob:test';
+    URL.revokeObjectURL = () => {};
+    // jsdom decodes no video: reading the poster fails at once, as in a browser without the codec.
+    const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!;
+    Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+      configurable: true,
+      set(this: HTMLMediaElement) {
+        queueMicrotask(() => this.dispatchEvent(new Event('error')));
+      },
+    });
+    onTestFinished(() => void Object.defineProperty(HTMLMediaElement.prototype, 'src', src));
+
+    // The encoders of a browser are not in jsdom: the compression is stood in for, its contract kept.
+    const real = await vi.importActual<typeof import('./lib/compress-video')>('./lib/compress-video');
+    const light = new Uint8Array([0, 0, 0, 0x10, ...new TextEncoder().encode('ftypisom'), 0, 0, 2, 0, 1, 2, 3]);
+    const asked: { name: string; maxBytes: number | null | undefined }[] = [];
+    vi.doMock('./lib/compress-video', () => ({
+      ...real,
+      compressVideo: async (file: File, options: import('./lib/compress-video').CompressOptions) => {
+        asked.push({ name: file.name, maxBytes: options.maxBytes });
+        options.onProgress?.(0.4);
+        if (file.name === 'old-phone.mp4') throw new real.VideoCompressionError('unsupported');
+        if (file.name === 'concert.mp4') throw new real.VideoCompressionError('too_long');
+        if (file.name === 'notes.txt') throw new real.VideoCompressionError('unreadable');
+        if (file.name === 'dense.mp4') return { file: new File([new Uint8Array(2 * 1024 * 1024)], 'dense.mp4', { type: 'video/mp4' }), durationMs: 9000 };
+        return { file: new File([light], 'film.mp4', { type: 'video/mp4' }), durationMs: 4000 };
+      },
+    }));
+    onTestFinished(() => vi.doUnmock('./lib/compress-video'));
+
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      return route(input, init);
+    });
+    window.location.hash = `#/n/${nb.id}/new`;
+    await start();
+    const videos = await waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[type=file][accept="video/*"]');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    await waitFor(() => expect(sent).toContain('GET /api/meta'));
+    const choose = async (name: string) => {
+      // Enabled again once the previous video has been dealt with.
+      await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: /Ajouter une vidéo/ }).disabled).toBe(false));
+      chooseFiles(videos, [new File([new Uint8Array(3 * 1024 * 1024)], name, { type: 'video/quicktime' })]);
+    };
+
+    // A device that cannot compress: the heavy file is refused, not sent as it is.
+    await choose('old-phone.mp4');
+    expect(await screen.findByText('Cet appareil ne peut pas compresser « old-phone.mp4 » : la vidéo n\'a pas été ajoutée.')).toBeTruthy();
+    await choose('concert.mp4');
+    expect(await screen.findByText('« concert.mp4 » est trop longue : même compressée, elle dépasserait 1 Mo.')).toBeTruthy();
+    await choose('notes.txt');
+    expect(await screen.findByText("« notes.txt » est illisible ou son format n'est pas pris en charge.")).toBeTruthy();
+    // Compressed, but still above the limit of the server.
+    await choose('dense.mp4');
+    expect(await screen.findByText('« dense.mp4 » est trop volumineux : 1 Mo au maximum.')).toBeTruthy();
+    expect(document.querySelectorAll('.editor-photo')).toHaveLength(0);
+
+    // A film above the limit as filmed: what joins the form, and is sent, is the compressed file.
+    await choose('film.mov');
+    await waitFor(() => expect(document.querySelectorAll('.editor-photo')).toHaveLength(1));
+    expect(document.querySelector('.editor-photo .video-badge')!.textContent).toContain('0:04');
+    expect(asked.at(-1)).toEqual({ name: 'film.mov', maxBytes: 1024 * 1024 });
+    await type('Titre', 'Premiers pas');
+    await click('Enregistrer');
+    await waitFor(() => expect(t.ctx.db.prepare('SELECT kind, mime, bytes, duration_ms FROM media').all()).toEqual([
+      { kind: 'video', mime: 'video/mp4', bytes: light.length, duration_ms: 4000 },
+    ]));
+    await screen.findByRole('button', { name: 'Lire la vidéo' });
   });
 
   it('refuses a wrong password with a readable message', async () => {
