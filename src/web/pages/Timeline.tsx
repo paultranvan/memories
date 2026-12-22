@@ -43,6 +43,7 @@ export function Timeline() {
   const [items, setItems] = useState<MemoryDTO[] | null>(restored?.items ?? null);
   const [nextCursor, setNextCursor] = useState<string | null>(restored?.nextCursor ?? null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
   const skipFirstLoad = useRef(!!restored);
@@ -82,6 +83,21 @@ export function Timeline() {
       setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
     } finally {
       if (req === request.current) setLoadingMore(false);
+    }
+  }
+
+  // Fetch what other members added meanwhile, keeping the current list on screen.
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        load(),
+        api.notebook(id).then(setNotebook, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'))),
+      ]);
+      window.scrollTo(0, 0);
+    } finally {
+      setRefreshing(false);
     }
   }
 
@@ -130,9 +146,21 @@ export function Timeline() {
       title={notebook ? `${notebook.emoji ? `${notebook.emoji} ` : ''}${notebook.name}` : ''}
       back="/"
       actions={
-        <Link to={`/n/${id}/settings`} className="icon-button" aria-label={t('notebook.settings')}>
-          <Icon name="users" />
-        </Link>
+        <>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('timeline.refresh')}
+            aria-busy={refreshing}
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            <Icon name="refresh" />
+          </button>
+          <Link to={`/n/${id}/settings`} className="icon-button" aria-label={t('notebook.settings')}>
+            <Icon name="users" />
+          </Link>
+        </>
       }
     >
       <div className="filters">
