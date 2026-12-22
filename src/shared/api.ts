@@ -120,7 +120,10 @@ export interface ImmichStatus {
 
 export interface ImmichAsset {
   id: string;
+  kind: 'photo' | 'video';
   takenAt: string | null;
+  /** Length of a video, when Immich knows it. */
+  durationMs: number | null;
 }
 
 export interface ImmichPerson {

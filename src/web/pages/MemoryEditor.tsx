@@ -4,7 +4,7 @@ import { MEMORY_KINDS, type ImmichAsset, type MediaDTO, type MemoryKind } from '
 import { api, ApiError, isNative, type VideoMeta } from '../api';
 import { AudioRecorder, canRecord, type Recording } from '../components/AudioRecorder';
 import { Icon, PlayIcon } from '../components/Icon';
-import { ImmichPicker } from '../components/ImmichPicker';
+import { ImmichPicker, ImmichVideoBadge } from '../components/ImmichPicker';
 import { AudioPlayer, AuthedImage, VideoThumb } from '../components/Media';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
@@ -346,7 +346,10 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
                           </span>
                         </div>
                       ) : (
-                        <AuthedImage path={`/immich/assets/${p.asset.id}/thumbnail`} />
+                        <>
+                          <AuthedImage path={`/immich/assets/${p.asset.id}/thumbnail`} />
+                          {p.asset.kind === 'video' && <ImmichVideoBadge durationMs={p.asset.durationMs} />}
+                        </>
                       )}
                       <button type="button" className="remove" aria-label={t('common.remove')} onClick={() => dropPending(p.key)}>
                         <Icon name="close" size={14} />

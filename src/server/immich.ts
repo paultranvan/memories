@@ -14,6 +14,10 @@ import { ApiError } from './context';
 //   POST /api/search/metadata, /api/search/smart  asset.read
 //   GET  /api/assets/{id}                         asset.read
 //   GET  /api/assets/{id}/thumbnail               asset.view
+//   GET  /api/assets/{id}/video/playback          asset.view
+// Playback serves the video Immich transcoded for the web (H.264 MP4 by
+// default), or the original when it has not transcoded it; `duration` is in
+// milliseconds since Immich 3, a "H:MM:SS.ffffff" string before.
 // Search uses `filter`/`orderBy`/`cursor`, which replaced the flat parameters
 // (takenAfter, personIds, page...) deprecated in Immich 3.2.0.
 //
@@ -23,10 +27,15 @@ import { ApiError } from './context';
 export const REQUIRED_PERMISSIONS = ['asset.read', 'asset.view', 'person.read'] as const;
 
 const TIMEOUT_MS = 20_000;
+// A video can take a while to come from a home server.
+const VIDEO_TIMEOUT_MS = 10 * 60_000;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/webp', 'image/png', 'image/avif']);
+// Content types Immich gives a video file (from its extension); the content
+// itself is checked again when it is stored.
+const VIDEO_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'application/octet-stream']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: string): boolean {
@@ -119,13 +128,13 @@ const guardedLookup: LookupFunction = (hostname, options, callback) => {
 };
 
 /** Reads a response body, giving up beyond `max` bytes. */
-async function readBody(res: IncomingMessage, max: number): Promise<Buffer> {
+async function readBody(res: IncomingMessage, max: number, tooLarge = () => new ApiError(502, 'immich_error')): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   try {
     for await (const chunk of res as AsyncIterable<Buffer>) {
       size += chunk.length;
-      if (size > max) throw new ApiError(502, 'immich_error');
+      if (size > max) throw tooLarge();
       chunks.push(chunk);
     }
   } catch (err) {
@@ -143,11 +152,28 @@ const takenAt = z
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/)
   .optional()
   .catch(undefined);
+const MAX_DURATION_MS = 24 * 3600 * 1000;
+const duration = z
+  .union([
+    z.number().int().min(0).max(MAX_DURATION_MS),
+    z
+      .string()
+      .regex(/^\d{1,2}:\d{2}:\d{2}(\.\d{1,9})?$/)
+      .transform((v) => {
+        const [h, m, sec] = v.split(':').map(Number) as [number, number, number];
+        return Math.round(((h * 60 + m) * 60 + sec) * 1000);
+      }),
+  ])
+  .nullish()
+  // Nothing (or a zero) is no duration; anything odd is dropped like a bad date.
+  .transform((v) => (v ? v : null))
+  .catch(null);
 const rawAsset = z.object({
   id: z.string().refine(isUuid),
   type: z.string().max(20),
   localDateTime: takenAt,
   fileCreatedAt: takenAt,
+  duration,
 });
 type RawAsset = z.infer<typeof rawAsset>;
 const keySchema = z.object({ permissions: z.array(z.string().max(100)).max(1000).optional() });
@@ -175,7 +201,10 @@ export class ImmichClient {
   ) {}
 
   /** Sends a request; the answer is returned with its body still to be read. */
-  private async request(path: string, init: { method?: string; body?: unknown; accept?: string } = {}): Promise<IncomingMessage> {
+  private async request(
+    path: string,
+    init: { method?: string; body?: unknown; accept?: string; timeoutMs?: number } = {},
+  ): Promise<IncomingMessage> {
     const url = new URL(`${this.baseUrl}/api${path}`);
     if (!this.allowPrivateHosts) {
       if (url.protocol !== 'https:') throw new ApiError(400, 'immich_invalid_url');
@@ -199,7 +228,7 @@ export class ImmichClient {
           // One connection per request: none is reused under a name resolved earlier.
           agent: false,
           // Covers the whole exchange, the reading of the answer included.
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
           ...(this.allowPrivateHosts ? {} : { lookup: guardedLookup }),
         },
         resolve,
@@ -254,7 +283,7 @@ export class ImmichClient {
   }
 
   async search(params: ImmichSearchParams): Promise<ImmichSearchResult> {
-    const filter: Record<string, unknown> = { type: { eq: 'IMAGE' } };
+    const filter: Record<string, unknown> = { type: { in: ['IMAGE', 'VIDEO'] } };
     if (params.takenAfter || params.takenBefore) {
       filter.takenAt = {
         ...(params.takenAfter ? { gte: params.takenAfter } : {}),
@@ -274,7 +303,7 @@ export class ImmichClient {
           ...(params.cursor ? { cursor: params.cursor } : {}),
         };
     const res = await this.json(searchSchema, query ? '/search/smart' : '/search/metadata', { method: 'POST', body });
-    const items = (res.assets?.items ?? []).map(toAsset);
+    const items = (res.assets?.items ?? []).filter((a) => a.type === 'IMAGE' || a.type === 'VIDEO').map(toAsset);
     return { items, nextPage: query ? null : (res.assets?.nextCursor ?? null) };
   }
 
@@ -294,12 +323,38 @@ export class ImmichClient {
     return { data: await readBody(res, size === 'preview' ? MAX_IMAGE_BYTES : MAX_THUMBNAIL_BYTES), contentType };
   }
 
-  /** Address of a photo in the Immich web app. */
+  /**
+   * The playable file of a video asset, read up to `maxBytes`. Beyond it, or
+   * when it is not served as a video, it is refused without being kept.
+   */
+  async video(id: string, maxBytes: number): Promise<{ data: Buffer; contentType: string }> {
+    const res = await this.request(`/assets/${id}/video/playback`, { accept: 'video/*', timeoutMs: VIDEO_TIMEOUT_MS });
+    const contentType = (res.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+    if (!VIDEO_TYPES.has(contentType)) {
+      res.destroy();
+      throw new ApiError(415, 'unsupported_video');
+    }
+    const tooLarge = () => new ApiError(413, 'immich_video_too_large');
+    const declared = Number(res.headers['content-length']);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      res.destroy();
+      throw tooLarge();
+    }
+    return { data: await readBody(res, maxBytes, tooLarge), contentType };
+  }
+
+  /** Address of a photo or a video in the Immich web app (its asset viewer serves both). */
   static webUrl(baseUrl: string, assetId: string): string {
     return `${baseUrl}/photos/${assetId}`;
   }
 }
 
 function toAsset(raw: RawAsset): ImmichAsset {
-  return { id: raw.id, takenAt: raw.localDateTime ?? raw.fileCreatedAt ?? null };
+  const video = raw.type === 'VIDEO';
+  return {
+    id: raw.id,
+    kind: video ? 'video' : 'photo',
+    takenAt: raw.localDateTime ?? raw.fileCreatedAt ?? null,
+    durationMs: video ? raw.duration : null,
+  };
 }
