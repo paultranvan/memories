@@ -7,6 +7,10 @@ const config: CapacitorConfig = {
   android: {
     backgroundColor: '#f6f1e7',
   },
+  plugins: {
+    // Also shows a notification that arrives while the app is open.
+    PushNotifications: { presentationOptions: ['alert', 'sound'] },
+  },
 };
 
 export default config;

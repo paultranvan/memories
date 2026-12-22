@@ -47,6 +47,16 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
+      - name: Write the Firebase configuration (push notifications)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        # Without the secret the app is built as before, without push notifications.
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "$GOOGLE_SERVICES_JSON" | base64 -d > android/app/google-services.json
+          else
+            echo "GOOGLE_SERVICES_JSON is not set: building without push notifications"
+          fi
       - name: Build the web app and copy it into the Android project
         env:
           VITE_DEFAULT_SERVER: ${{ vars.DEFAULT_SERVER }}

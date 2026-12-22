@@ -1,6 +1,7 @@
 import type { Db } from './db';
 import type { Env } from './env';
 import type { RateLimiter } from './login-limiter';
+import type { PushNotifier } from './push';
 import type { Locale } from '../shared/api';
 
 export interface AppContext {
@@ -10,6 +11,8 @@ export interface AppContext {
   loginLimiter: RateLimiter;
   registerLimiter: RateLimiter;
   version: string;
+  /** Push notifications; sends nothing when FCM is not configured. */
+  push: PushNotifier;
 }
 
 export interface SessionUser {

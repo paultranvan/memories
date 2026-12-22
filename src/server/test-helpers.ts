@@ -6,6 +6,7 @@ import type { AuthResponse } from '../shared/api';
 import { buildApp, buildContext } from './app';
 import type { AppContext } from './context';
 import { loadEnv, type Env } from './env';
+import type { PushSender } from './push';
 
 export interface TestApp {
   app: Hono;
@@ -16,10 +17,11 @@ export interface TestApp {
   close: () => void;
 }
 
-export function createTestApp(overrides: Partial<Env> = {}): TestApp {
+export function createTestApp(overrides: Partial<Env> = {}, opts: { push?: PushSender } = {}): TestApp {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'memories-test-'));
   const env = { ...loadEnv({ NODE_ENV: 'test', DATA_DIR: dataDir, REGISTRATION: 'open' }), ...overrides };
   const ctx = buildContext(env);
+  if (opts.push) ctx.push.setSender(opts.push);
   const app = buildApp(ctx);
 
   const call: TestApp['call'] = async (method, url, opts = {}) =>

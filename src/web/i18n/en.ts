@@ -1,6 +1,7 @@
 import type { MessageKey } from './fr';
 
 export const en: Record<MessageKey, string> = {
+  'push.channel': 'New memories',
   'common.back': 'Back',
   'common.cancel': 'Cancel',
   'common.close': 'Close',

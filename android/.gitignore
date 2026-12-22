@@ -62,7 +62,8 @@ captures/
 .cxx/
 
 # Google Services (e.g. APIs or Firebase)
-# google-services.json
+# Written by CI from the GOOGLE_SERVICES_JSON secret: never committed.
+app/google-services.json
 
 # Freeline
 freeline.py

@@ -24,6 +24,7 @@ const schema = z.object({
   CORS_ORIGINS: z.string().default('https://localhost,capacitor://localhost'),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(50),
   IMMICH_ALLOW_PRIVATE_HOSTS: bool,
+  FCM_SERVICE_ACCOUNT_FILE: z.string().min(1).optional(),
 });
 
 export interface Env {
@@ -38,6 +39,8 @@ export interface Env {
   corsOrigins: string[];
   maxUploadBytes: number;
   immichAllowPrivateHosts: boolean;
+  /** Firebase service-account JSON used to send push notifications; null: push is off. */
+  fcmServiceAccountFile: string | null;
 }
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -65,5 +68,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       .filter(Boolean),
     maxUploadBytes: e.MAX_UPLOAD_MB * 1024 * 1024,
     immichAllowPrivateHosts: e.IMMICH_ALLOW_PRIVATE_HOSTS,
+    fcmServiceAccountFile: e.FCM_SERVICE_ACCOUNT_FILE ?? null,
   };
 }

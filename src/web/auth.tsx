@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { AuthResponse, UserDTO } from '../shared/api';
 import { api, ApiError, getToken, setToken, SIGNED_OUT_EVENT } from './api';
 import { clearMediaCache } from './lib/media';
+import { stopPush } from './lib/push';
 
 interface Auth {
   /** loading: checking the stored session. offline: the server did not answer. */
@@ -43,6 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onSignedOut = () => {
+      // The session is gone: the server cannot be told, the device still drops its token.
+      void stopPush(false);
       clearMediaCache();
       setUser(null);
       setStatus('ready');
@@ -58,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    await stopPush(true);
     try {
       await api.logout();
     } catch {

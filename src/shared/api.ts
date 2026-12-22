@@ -140,3 +140,27 @@ export interface ApiErrorBody {
   error: string;
   details?: unknown;
 }
+
+export const PUSH_PLATFORMS = ['android'] as const;
+export type PushPlatform = (typeof PUSH_PLATFORMS)[number];
+
+/**
+ * Body of `PUT /api/push-tokens`: registers this device for the current user,
+ * or refreshes it. The locale is the language the notifications are written in.
+ */
+export interface PushTokenInput {
+  token: string;
+  platform: PushPlatform;
+  locale?: Locale;
+}
+
+/** Body of `DELETE /api/push-tokens`: forgets this device, if it is the user's. */
+export interface PushTokenRemoval {
+  token: string;
+}
+
+/** `data` of the push notification sent when a memory is added. */
+export interface MemoryAddedPushData {
+  memoryId: string;
+  notebookId: string;
+}

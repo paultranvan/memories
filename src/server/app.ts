@@ -11,11 +11,13 @@ import { ApiError, type AppContext, type HonoEnv } from './context';
 import { openDb } from './db';
 import type { Env } from './env';
 import { newLoginLimiter, newRegisterLimiter } from './login-limiter';
+import { createFcmSender, PushNotifier, readServiceAccount } from './push';
 import { accountRoutes, publicAuthRoutes } from './routes/auth';
 import { immichRoutes } from './routes/immich';
 import { isUpload, mediaRoutes } from './routes/media';
 import { memoryRoutes } from './routes/memories';
 import { notebookRoutes, publicInviteRoutes } from './routes/notebooks';
+import { pushRoutes } from './routes/push';
 
 export const VERSION = '0.1.0';
 
@@ -34,13 +36,16 @@ export function buildContext(env: Env): AppContext {
   mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
   const mediaDir = path.join(env.dataDir, 'media');
   mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
+  const db = openDb(path.join(env.dataDir, 'memories.db'));
+  const sender = env.fcmServiceAccountFile ? createFcmSender(readServiceAccount(env.fcmServiceAccountFile)) : null;
   return {
     env,
-    db: openDb(path.join(env.dataDir, 'memories.db')),
+    db,
     mediaDir,
     loginLimiter: newLoginLimiter(),
     registerLimiter: newRegisterLimiter(),
     version: VERSION,
+    push: new PushNotifier(db, sender),
   };
 }
 
@@ -83,6 +88,7 @@ export function buildApi(ctx: AppContext): Hono<HonoEnv> {
   api.route('/', memoryRoutes(ctx));
   api.route('/', mediaRoutes(ctx));
   api.route('/', immichRoutes(ctx));
+  api.route('/', pushRoutes(ctx));
 
   return api;
 }

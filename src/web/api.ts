@@ -15,6 +15,8 @@ import type {
   NotebookDetail,
   NotebookSummary,
   OnThisDayItem,
+  PushTokenInput,
+  PushTokenRemoval,
   ServerMeta,
   UserDTO,
 } from '../shared/api';
@@ -192,6 +194,9 @@ export const api = {
     json<ImmichSearchResult>('POST', '/immich/search', params),
   linkImmich: (memoryId: string, assetIds: string[]) =>
     json<MediaDTO[]>('POST', `/memories/${memoryId}/media/immich`, { assetIds }),
+
+  registerPushToken: (input: PushTokenInput) => json<void>('PUT', '/push-tokens', input),
+  unregisterPushToken: (token: string) => json<void>('DELETE', '/push-tokens', { token } satisfies PushTokenRemoval),
 
   /** Fetches a protected file (image, audio) with the session. */
   blob: async (path: string) => (await send('GET', path)).blob(),

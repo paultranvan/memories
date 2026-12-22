@@ -61,6 +61,15 @@ Firebase App Distribution (`.github/workflows/distribute.yml`, which lists the
 secrets it needs). The version code is `X*10000 + Y*100 + Z`. The release key
 must never change: Android refuses an update signed with another key.
 
+Push notifications (another member added a memory) go through Firebase Cloud
+Messaging. The app registers for them only when built with
+`android/app/google-services.json`, which is never committed: CI writes it from
+the `GOOGLE_SERVICES_JSON` secret (base64), and builds without push when the
+secret is absent. The server sends them when `FCM_SERVICE_ACCOUNT_FILE` names a
+service-account key of the same Firebase project; unset, nothing is sent. A
+notification carries the notebook's name and the author's name, never the
+memory itself.
+
 The SDK needs `platform-tools`, `platforms;android-37.0` and
 `build-tools;36.0.0`; with the licences accepted, Gradle fetches what is missing.
 

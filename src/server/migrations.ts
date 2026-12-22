@@ -151,4 +151,21 @@ ALTER TABLE media_new RENAME TO media;
 CREATE INDEX media_memory ON media(memory_id, position);
 `,
   },
+  {
+    // Devices that receive a push notification when another member adds a
+    // memory. A token is a device's: registering it again from another account
+    // moves it there. The locale is the language its notifications use.
+    id: '0003_push_tokens',
+    sql: `
+CREATE TABLE push_tokens (
+  token      TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform   TEXT NOT NULL CHECK (platform IN ('android')),
+  locale     TEXT CHECK (locale IN ('fr', 'en')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX push_tokens_user ON push_tokens(user_id);
+`,
+  },
 ];
