@@ -88,6 +88,7 @@ export const en: Record<MessageKey, string> = {
   'timeline.empty': 'This notebook is empty. Tap + to write down a first memory.',
   'timeline.noMatch': 'No memory matches.',
   'timeline.clearFilters': 'Show everything',
+  'timeline.refresh': 'Refresh',
 
   'memory.new': 'New memory',
   'memory.edit': 'Edit memory',

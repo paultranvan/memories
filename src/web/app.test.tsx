@@ -195,6 +195,33 @@ describe('the app, from first launch to a shared memory', () => {
     );
   });
 
+  it('refreshes the timeline to show a memory added from another phone', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+      token: alex.token,
+      body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+    });
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/n/${nb.id}`;
+    await start();
+    await screen.findByText('Premiers pas');
+
+    // Another member writes from their own phone: the open timeline does not know yet.
+    await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+      token: alex.token,
+      body: { kind: 'quote', body: 'Encore une histoire !', occurredOn: '2026-06-10' },
+    });
+    expect(screen.queryByText('Encore une histoire !')).toBeNull();
+
+    const refresh = await screen.findByRole('button', { name: 'Actualiser' });
+    fireEvent.click(refresh);
+    await screen.findByText('Encore une histoire !');
+    screen.getByText('Premiers pas');
+    await waitFor(() => expect(refresh.hasAttribute('disabled')).toBe(false));
+  });
+
   it('attaches photos from the gallery and the camera to a memory, with previews before saving', async () => {
     const alex = await t.register('alex');
     const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };

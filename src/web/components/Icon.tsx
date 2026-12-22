@@ -21,6 +21,7 @@ const PATHS = {
   milestone: 'M6 21V4M6 5h11l-2 3.5 2 3.5H6',
   moment: 'M12 4v3M12 17v3M4 12h3M17 12h3M6.5 6.5l2 2M15.5 15.5l2 2M17.5 6.5l-2 2M8.5 15.5l-2 2',
   external: 'M14 5h5v5M19 5l-8 8M11 6H5v13h13v-6',
+  refresh: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5',
   book: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',
 } as const;
 

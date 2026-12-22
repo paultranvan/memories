@@ -88,6 +88,7 @@ export const fr = {
   'timeline.empty': 'Ce carnet est vide. Touchez + pour noter un premier souvenir.',
   'timeline.noMatch': 'Aucun souvenir ne correspond.',
   'timeline.clearFilters': 'Tout afficher',
+  'timeline.refresh': 'Actualiser',
 
   'memory.new': 'Nouveau souvenir',
   'memory.edit': 'Modifier le souvenir',
