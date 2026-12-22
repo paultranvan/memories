@@ -1,12 +1,13 @@
 import '@fontsource-variable/fraunces/wght.css';
 import '@fontsource-variable/fraunces/wght-italic.css';
 import './styles.css';
-import { StrictMode } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router';
 import { AuthProvider, useAuth } from './auth';
 import { ErrorNote, Spinner } from './components/Page';
 import { I18nProvider, useI18n } from './i18n';
+import { listenToNotificationTaps, startPush } from './lib/push';
 import { Home } from './pages/Home';
 import { Invite } from './pages/Invite';
 import { Login } from './pages/Login';
@@ -34,10 +35,22 @@ function Offline() {
   );
 }
 
+/** Registers the Android app for push notifications once signed in, in the interface's language. */
+function PushRegistration() {
+  const { user } = useAuth();
+  const { locale, t } = useI18n();
+  const channelName = t('push.channel');
+  useEffect(() => {
+    if (user) void startPush(locale, channelName);
+  }, [user?.id, locale, channelName]);
+  return null;
+}
+
 function App() {
   const { status, user } = useAuth();
   return (
     <I18nProvider preferred={user?.locale ?? null}>
+      <PushRegistration />
       {status === 'loading' ? (
         <Spinner />
       ) : status === 'offline' ? (
@@ -63,6 +76,8 @@ function App() {
 }
 
 // Exported so that the tests can unmount the app between two cases.
+void listenToNotificationTaps();
+
 export const root = createRoot(document.getElementById('root')!);
 root.render(
   <StrictMode>

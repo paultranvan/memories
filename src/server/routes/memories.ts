@@ -123,6 +123,8 @@ export function memoryRoutes(ctx: AppContext): Hono<HonoEnv> {
       setTags(ctx, id, tags);
       reindexMemory(ctx, Number(res.lastInsertRowid), input.title, input.body, tags);
     })();
+    // After the commit, and without waiting: FCM never slows down or fails the creation.
+    ctx.push.memoryAdded(id, notebookId, user.id);
     return c.json(toMemoryDTOs(ctx, [requireMemory(ctx, id, user.id)])[0], 201);
   });
 

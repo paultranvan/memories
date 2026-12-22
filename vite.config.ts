@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -6,6 +7,12 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   plugins: [react()],
+  // Push notifications need the Firebase configuration in the Android project
+  // (written by CI from a secret, never committed): without it the app must not
+  // register, or Firebase would crash it.
+  define: {
+    'import.meta.env.VITE_PUSH_ENABLED': JSON.stringify(String(existsSync(new URL('android/app/google-services.json', import.meta.url)))),
+  },
   build: { outDir: 'dist/web', emptyOutDir: true },
   server: {
     port: 5173,

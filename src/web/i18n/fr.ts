@@ -2,6 +2,7 @@
 // must provide the same ones (checked by the compiler).
 export const fr = {
   'common.back': 'Retour',
+  'push.channel': 'Nouveaux souvenirs',
   'common.cancel': 'Annuler',
   'common.close': 'Fermer',
   'common.create': 'Créer',

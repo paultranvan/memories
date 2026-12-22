@@ -5,6 +5,17 @@ import { File as NodeFile } from 'node:buffer';
 import sharp from 'sharp';
 import { createTestApp, type TestApp } from '../server/test-helpers';
 
+// Stands in for the native push plugin: in a browser it must never be called.
+const pushPlugin = vi.hoisted(() => ({
+  checkPermissions: vi.fn(),
+  requestPermissions: vi.fn(),
+  register: vi.fn(),
+  unregister: vi.fn(),
+  createChannel: vi.fn(),
+  addListener: vi.fn(),
+}));
+vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: pushPlugin }));
+
 // The real client against the real server: `fetch` is routed to the Hono app,
 // so these tests cover the contract between the two, end to end.
 let t: TestApp;
@@ -426,5 +437,28 @@ describe('the app, from first launch to a shared memory', () => {
     expect(video.getAttribute('src')).toMatch(/^blob:test\//);
     expect(requested.filter((url) => url.endsWith('/video'))).toHaveLength(1);
     expect(blobs.at(-1)!.type).toBe('video/mp4');
+  });
+});
+
+describe('push notifications', () => {
+  it('registers nothing outside the Android app', async () => {
+    const alex = await t.register('alex');
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      requested.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      return route(input, init);
+    });
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+
+    window.location.hash = '#/settings';
+    await click('Se déconnecter');
+    await screen.findByText(/Créer un compte|Se connecter/);
+
+    expect((await import('./lib/push')).pushAvailable).toBe(false);
+    for (const fn of Object.values(pushPlugin)) expect(fn).not.toHaveBeenCalled();
+    expect(requested.filter((r) => r.includes('/push-tokens'))).toEqual([]);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get()).toEqual({ n: 0 });
   });
 });
