@@ -13,7 +13,9 @@ milestones. Text, photos and voice recordings, in notebooks that several people
   library. A linked photo keeps its original in Immich; a preview is copied
   here so that every member sees it, with or without an Immich account.
 - **Videos** are compressed on the phone or in the browser before they are
-  sent (720p, about 15 MB per minute).
+  sent (720p, about 15 MB per minute), or linked from Immich: the video is
+  copied as Immich plays it (its web transcode when there is one), with its
+  preview as poster, under the same size limit as an upload.
 - **"On this day"** brings back the memories of the same day in earlier years.
 - French and English interface.
 
@@ -96,12 +98,13 @@ email, so that nobody takes it in between.
 Each user connects their own Immich in Settings, with the server address and an
 API key limited to `asset.read`, `asset.view` and `person.read`. The key is
 checked, then stored encrypted; it never goes back to a client. The picker
-searches by date (it opens on the day of the memory), by person and by
-description (Immich smart search).
+searches photos and videos by date (it opens on the day of the memory), by
+person and by description (Immich smart search).
 
 The integration reads only, through `GET /api/api-keys/me`, `GET /api/people`,
 `POST /api/search/metadata`, `POST /api/search/smart`, `GET /api/assets/{id}`
-and `GET /api/assets/{id}/thumbnail`. Search uses the `filter` syntax
+`GET /api/assets/{id}/thumbnail` and `GET /api/assets/{id}/video/playback`
+(which needs `asset.view` too). Search uses the `filter` syntax
 introduced in Immich 3.2.0. Checked against the OpenAPI specifications of
 Immich 3.4.2 and 4.0.0-rc.
 

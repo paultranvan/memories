@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { ImmichAsset, ImmichPerson } from '../../shared/api';
 import { api, ApiError } from '../api';
 import { errorMessage, useI18n } from '../i18n';
-import { addDays, formatShortDate, parseIsoDate } from '../lib/dates';
-import { Icon } from './Icon';
+import { addDays, formatDuration, formatShortDate, parseIsoDate } from '../lib/dates';
+import { Icon, PlayIcon } from './Icon';
 import { AuthedImage } from './Media';
 import { ErrorNote, Spinner } from './Page';
 
@@ -145,9 +145,11 @@ export function ImmichPicker({ date, selected, onClose, onPick }: Props) {
                   className={`picker-tile ${picked ? 'is-picked' : ''}`}
                   disabled={already}
                   aria-pressed={picked}
+                  aria-label={asset.kind === 'video' ? t('video.label') : undefined}
                   onClick={() => toggle(asset)}
                 >
                   <AuthedImage path={`/immich/assets/${asset.id}/thumbnail`} />
+                  {asset.kind === 'video' && <ImmichVideoBadge durationMs={asset.durationMs} />}
                   {(picked || already) && (
                     <span className="picker-check">
                       <Icon name="check" size={16} />
@@ -177,5 +179,15 @@ export function ImmichPicker({ date, selected, onClose, onPick }: Props) {
         </footer>
       </div>
     </div>
+  );
+}
+
+/** Marks a video among photos: a play sign and, when known, its length. */
+export function ImmichVideoBadge({ durationMs }: { durationMs: number | null }) {
+  return (
+    <span className="video-badge" aria-hidden="true">
+      <PlayIcon playing={false} />
+      {durationMs !== null && <span>{formatDuration(durationMs)}</span>}
+    </span>
   );
 }

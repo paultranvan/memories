@@ -134,17 +134,17 @@ export const fr = {
   'video.label': 'Vidéo',
   'video.compressing': 'Compression de « {name} »… {percent} %',
 
-  'immich.pickerTitle': 'Photos Immich',
+  'immich.pickerTitle': 'Photos et vidéos Immich',
   'immich.range.week': '± 3 jours',
   'immich.range.all': 'Toutes',
   'immich.person': 'Personne',
   'immich.everyone': 'Tout le monde',
   'immich.searchPlaceholder': 'Décrire la photo : plage, gâteau…',
-  'immich.noPhotos': 'Aucune photo pour ces critères.',
-  'immich.pickNone': 'Choisissez des photos',
+  'immich.noPhotos': 'Aucune photo ni vidéo pour ces critères.',
+  'immich.pickNone': 'Choisissez des photos ou des vidéos',
   'immich.add': 'Ajouter {n}',
   'immich.explain':
-    'Reliez votre photothèque Immich pour attacher ses photos à vos souvenirs. Un aperçu est copié ici pour que tous les membres du carnet le voient ; l’original reste dans Immich.',
+    'Reliez votre photothèque Immich pour attacher ses photos et vidéos à vos souvenirs. Un aperçu, ou la vidéo telle qu’Immich la lit, est copié ici pour que tous les membres du carnet le voient ; l’original reste dans Immich.',
   'immich.serverUrl': 'Adresse de votre Immich',
   'immich.apiKey': "Clé d'API",
   'immich.apiKeyHint':
@@ -194,7 +194,8 @@ export const fr = {
   'error.immich_unreachable': 'Immich ne répond pas à cette adresse.',
   'error.immich_unauthorized': "Immich refuse cette clé d'API.",
   'error.immich_forbidden': "La clé d'API n'a pas la permission nécessaire.",
-  'error.immich_not_found': 'Photo introuvable dans Immich.',
+  'error.immich_not_found': 'Photo ou vidéo introuvable dans Immich.',
+  'error.immich_video_too_large': 'Cette vidéo Immich est trop volumineuse pour être copiée ici.',
   'error.immich_error': 'Immich a renvoyé une erreur.',
   'error.immich_missing_permissions': 'Il manque des permissions à la clé : {list}.',
 } as const;

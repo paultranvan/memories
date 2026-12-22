@@ -134,17 +134,17 @@ export const en: Record<MessageKey, string> = {
   'video.label': 'Video',
   'video.compressing': 'Compressing “{name}”… {percent}%',
 
-  'immich.pickerTitle': 'Immich photos',
+  'immich.pickerTitle': 'Immich photos and videos',
   'immich.range.week': '± 3 days',
   'immich.range.all': 'All',
   'immich.person': 'Person',
   'immich.everyone': 'Everyone',
   'immich.searchPlaceholder': 'Describe the photo: beach, cake…',
-  'immich.noPhotos': 'No photo for these criteria.',
-  'immich.pickNone': 'Pick photos',
+  'immich.noPhotos': 'No photo or video for these criteria.',
+  'immich.pickNone': 'Pick photos or videos',
   'immich.add': 'Add {n}',
   'immich.explain':
-    'Connect your Immich library to attach its photos to your memories. A preview is copied here so that every member of the notebook sees it; the original stays in Immich.',
+    'Connect your Immich library to attach its photos and videos to your memories. A preview, or the video as Immich plays it, is copied here so that every member of the notebook sees it; the original stays in Immich.',
   'immich.serverUrl': 'Address of your Immich',
   'immich.apiKey': 'API key',
   'immich.apiKeyHint':
@@ -194,7 +194,8 @@ export const en: Record<MessageKey, string> = {
   'error.immich_unreachable': 'Immich does not answer at this address.',
   'error.immich_unauthorized': 'Immich refuses this API key.',
   'error.immich_forbidden': 'The API key lacks the required permission.',
-  'error.immich_not_found': 'Photo not found in Immich.',
+  'error.immich_not_found': 'Photo or video not found in Immich.',
+  'error.immich_video_too_large': 'This Immich video is too large to be copied here.',
   'error.immich_error': 'Immich returned an error.',
   'error.immich_missing_permissions': 'The key lacks permissions: {list}.',
 };

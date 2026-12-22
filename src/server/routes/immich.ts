@@ -6,7 +6,8 @@ import { requireMemory } from '../access';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
 import { decryptSecret, encryptSecret } from '../crypto';
 import { ImmichClient, isUuid, normalizeBaseUrl } from '../immich';
-import { removeMediaFiles, storePhoto } from '../media-store';
+import { removeMediaFiles, storePhoto, storeVideo } from '../media-store';
+import { Semaphore } from '../semaphore';
 import { parse, parseJson } from '../validate';
 import { insertMedia, nextPosition } from './media';
 
@@ -28,6 +29,9 @@ const searchSchema = z.object({
 
 const linkSchema = z.object({ assetIds: z.array(uuid).min(1).max(20) });
 
+// A video is held in memory while it is checked and stored, like an upload.
+const MAX_CONCURRENT_VIDEOS = 2;
+
 function clientFor(ctx: AppContext, userId: string): ImmichClient {
   const row = ctx.db.prepare('SELECT base_url, api_key_enc FROM immich_connections WHERE user_id = ?').get(userId) as
     | { base_url: string; api_key_enc: string }
@@ -45,6 +49,7 @@ function clientFor(ctx: AppContext, userId: string): ImmichClient {
 
 export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
   const app = new Hono<HonoEnv>();
+  const videos = new Semaphore(MAX_CONCURRENT_VIDEOS);
 
   app.get('/immich/connection', (c) => {
     const row = ctx.db.prepare('SELECT base_url FROM immich_connections WHERE user_id = ?').get(c.get('user').id) as
@@ -97,9 +102,11 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
     });
   });
 
-  // Links Immich photos to a memory. The preview is copied here so that every
-  // member sees it, even without an Immich account or when Immich is offline;
-  // the original stays in Immich.
+  // Links Immich photos and videos to a memory. A photo's preview is copied
+  // here so that every member sees it, even without an Immich account or when
+  // Immich is offline; the original stays in Immich. A video is copied as
+  // Immich plays it (its web transcode when there is one), with the preview
+  // as its poster, under the same size limit as an uploaded video.
   app.post('/memories/:id/media/immich', async (c) => {
     const user = c.get('user');
     const memory = requireMemory(ctx, c.req.param('id'), user.id);
@@ -118,29 +125,39 @@ export function immichRoutes(ctx: AppContext): Hono<HonoEnv> {
     const created: MediaDTO[] = [];
     for (const assetId of assetIds) {
       const asset = await client.asset(assetId);
-      if (asset.type !== 'IMAGE') throw new ApiError(415, 'unsupported_image');
-      const { data } = await client.thumbnail(assetId, 'preview');
+      if (asset.type !== 'IMAGE' && asset.type !== 'VIDEO') throw new ApiError(415, 'unsupported_image');
       const id = randomUUID();
+      const base = {
+        id,
+        memory_id: memory.id,
+        source: 'immich' as const,
+        immich_asset_id: assetId,
+        immich_base_url: client.baseUrl,
+        taken_at: asset.takenAt,
+        position: position++,
+      };
       try {
-        const stored = await storePhoto(ctx.mediaDir, id, data);
-        created.push(
-          insertMedia(
-            ctx,
-            {
-              id,
-              memory_id: memory.id,
-              kind: 'photo',
-              source: 'immich',
-              ...stored,
-              duration_ms: null,
-              immich_asset_id: assetId,
-              immich_base_url: client.baseUrl,
-              taken_at: asset.takenAt,
-              position: position++,
-            },
-            user.id,
-          ),
-        );
+        if (asset.type === 'IMAGE') {
+          const { data } = await client.thumbnail(assetId, 'preview');
+          const stored = await storePhoto(ctx.mediaDir, id, data);
+          created.push(insertMedia(ctx, { ...base, kind: 'photo', ...stored, duration_ms: null }, user.id));
+          continue;
+        }
+        const stored = await videos.run(async () => {
+          const video = await client.video(assetId, ctx.env.maxUploadBytes);
+          return storeVideo(ctx.mediaDir, id, video.data, video.contentType);
+        });
+        const poster = await storePhoto(ctx.mediaDir, id, (await client.thumbnail(assetId, 'preview')).data);
+        const row = {
+          ...base,
+          kind: 'video' as const,
+          ...stored,
+          width: poster.width,
+          height: poster.height,
+          duration_ms: asset.durationMs,
+          has_thumb: 1,
+        };
+        created.push(insertMedia(ctx, row, user.id));
       } catch (err) {
         await removeMediaFiles(ctx.mediaDir, id);
         throw err;
