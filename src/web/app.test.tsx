@@ -386,6 +386,100 @@ describe('the app, from first launch to a shared memory', () => {
     await screen.findByRole('button', { name: 'Lire la vidéo' });
   });
 
+  it('imports voice notes from other apps next to the recorder, typed from their extension', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    localStorage.setItem('memories.token', alex.token);
+    URL.createObjectURL = (obj: Blob | MediaSource) => `blob:${obj instanceof File ? obj.name : 'fetched'}`;
+    URL.revokeObjectURL = () => {};
+    // Recording is possible, as in the Android app.
+    vi.stubGlobal('MediaRecorder', class { static isTypeSupported = () => true; });
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia: vi.fn() } }));
+
+    window.location.hash = `#/n/${nb.id}/new`;
+    await start();
+    // The recorder's button and the save button.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Enregistrer' })).toHaveLength(2));
+    await screen.findByRole('button', { name: /Fichier audio/ });
+    const input = document.querySelector<HTMLInputElement>('input[type=file][accept^="audio"]')!;
+    expect(input.multiple).toBe(true);
+
+    chooseFiles(input, [
+      new File([new Uint8Array([1, 2, 3])], 'PTT-20261223-WA0001.opus'),
+      new File([new Uint8Array([4, 5, 6, 7])], 'memo.m4a', { type: 'application/octet-stream' }),
+    ]);
+    // Added at once, without waiting for a duration that jsdom never reads.
+    await waitFor(() => expect(document.querySelectorAll('.editor-audio')).toHaveLength(2));
+    await type('Titre', 'Messages de mamie');
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.editor-actions button')!);
+    await waitFor(() =>
+      expect(t.ctx.db.prepare('SELECT kind, mime, bytes FROM media ORDER BY position').all()).toEqual([
+        { kind: 'audio', mime: 'audio/ogg', bytes: 3 },
+        { kind: 'audio', mime: 'audio/mp4', bytes: 4 },
+      ]),
+    );
+  });
+
+  it('adds audio shared from another app to the notebook chosen for it', async () => {
+    const alex = await t.register('alex');
+    const lou = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Vacances' } });
+    localStorage.setItem('memories.token', alex.token);
+    URL.createObjectURL = (obj: Blob | MediaSource) => `blob:${obj instanceof File ? obj.name : 'fetched'}`;
+    URL.revokeObjectURL = () => {};
+
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+    const { receiveSharedFiles } = await import('./lib/share-target');
+    receiveSharedFiles([
+      new File([new Uint8Array([1, 2, 3])], 'PTT-20261223-WA0002.opus'),
+      new File([new Uint8Array([9])], 'photo.jpg', { type: 'image/jpeg' }),
+    ]);
+
+    await screen.findByText('Dans quel carnet ?');
+    await screen.findByText('1 audio reçu');
+    await screen.findByText(/PTT-20261223-WA0002\.opus/);
+    expect(screen.queryByText(/photo\.jpg/)).toBeNull();
+    fireEvent.click(await screen.findByRole('link', { name: /Lou/ }));
+
+    await waitFor(() => expect(document.querySelectorAll('.editor-audio')).toHaveLength(1));
+    expect(window.location.hash).toBe(`#/n/${lou.id}/new`);
+    await click('Enregistrer');
+    await waitFor(() =>
+      expect(
+        t.ctx.db.prepare('SELECT m.notebook_id, d.kind, d.mime FROM media d JOIN memories m ON m.id = d.memory_id').all(),
+      ).toEqual([{ notebook_id: lou.id, kind: 'audio', mime: 'audio/ogg' }]),
+    );
+
+    // Used: the home page no longer sends to /share.
+    window.location.hash = '#/';
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+    expect(window.location.hash).toBe('#/');
+  });
+
+  it('keeps audio shared while signed out until the sign-in, then opens the only notebook', async () => {
+    const alex = await t.register('alex');
+    const lou = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    URL.createObjectURL = (obj: Blob | MediaSource) => `blob:${obj instanceof File ? obj.name : 'fetched'}`;
+    URL.revokeObjectURL = () => {};
+
+    await start();
+    await screen.findByRole('button', { name: 'Se connecter' });
+    const { receiveSharedFiles } = await import('./lib/share-target');
+    receiveSharedFiles([new File([new Uint8Array([1, 2, 3, 4])], 'note.m4a', { type: 'audio/mp4' })]);
+    await screen.findByRole('button', { name: 'Se connecter' });
+
+    await type('E-mail', 'alex@example.test');
+    await type('Mot de passe', 'password-alex');
+    await click('Se connecter');
+    await waitFor(() => expect(window.location.hash).toBe(`#/n/${lou.id}/new`));
+    await waitFor(() => expect(document.querySelectorAll('.editor-audio')).toHaveLength(1));
+    await click('Enregistrer');
+    await waitFor(() =>
+      expect(t.ctx.db.prepare('SELECT kind, mime, bytes FROM media').all()).toEqual([{ kind: 'audio', mime: 'audio/mp4', bytes: 4 }]),
+    );
+  });
+
   it('refuses a wrong password with a readable message', async () => {
     await t.register('alex');
     await start();

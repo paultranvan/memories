@@ -8,8 +8,10 @@ import { ImmichPicker, ImmichVideoBadge } from '../components/ImmichPicker';
 import { AudioPlayer, AuthedImage, VideoThumb } from '../components/Media';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
+import { probeAudioDuration, withAudioType } from '../lib/audio-files';
 import { formatDuration, today } from '../lib/dates';
 import type { VideoCompressionFailure } from '../lib/compress-video';
+import { takeSharedFiles } from '../lib/share-target';
 import { probeVideo } from '../lib/video';
 import { invalidateTimeline } from './Timeline';
 
@@ -134,12 +136,38 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
     if (added.length > 0) setPending((prev) => [...prev, ...added]);
   }
 
-  function addAudio(recording: Recording | File) {
-    const blob = recording instanceof File ? recording : recording.blob;
-    const durationMs = recording instanceof File ? undefined : recording.durationMs;
+  function addRecording({ blob, durationMs }: Recording) {
     if (!fits(blob)) return;
     setPending((prev) => [...prev, { key: nextKey(), type: 'audio', blob, url: URL.createObjectURL(blob), durationMs }]);
   }
+
+  // Imported or shared files join the form at once; their duration, unknown,
+  // is read on the side and filled in when known (it never holds the form).
+  function addAudioFiles(files: File[]) {
+    const added = files.map(withAudioType).filter(fits).map((blob) => ({
+      key: nextKey(),
+      type: 'audio' as const,
+      blob,
+      url: URL.createObjectURL(blob),
+      durationMs: undefined,
+    }));
+    if (added.length === 0) return;
+    setPending((prev) => [...prev, ...added]);
+    for (const item of added) {
+      void probeAudioDuration(item.url).then((durationMs) => {
+        if (durationMs === undefined) return;
+        setPending((prev) => prev.map((p) => (p.key === item.key && p.type === 'audio' ? { ...p, durationMs } : p)));
+      });
+    }
+  }
+
+  // Audio shared from another app (route /share) is taken once, when the form opens.
+  useEffect(() => {
+    if (mode !== 'create') return;
+    const shared = takeSharedFiles();
+    if (shared.length > 0) addAudioFiles(shared);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Each video is compressed on the device, then read (duration, size, poster
   // frame) before it joins the form. One that the device cannot compress is
@@ -406,13 +434,11 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
                 <Icon name="link" size={18} /> Immich
               </button>
             )}
-            {canRecord() ? (
-              <AudioRecorder onRecorded={addAudio} />
-            ) : (
-              <button type="button" className="button button-soft" onClick={() => audioInput.current?.click()}>
-                <Icon name="mic" size={18} /> {t('audio.import')}
-              </button>
-            )}
+            {canRecord() && <AudioRecorder onRecorded={addRecording} />}
+            {/* Voice notes from other apps (WhatsApp, a recorder), recorder or not. */}
+            <button type="button" className="button button-soft" onClick={() => audioInput.current?.click()}>
+              <Icon name="mic" size={18} /> {t('audio.import')}
+            </button>
           </div>
           {!immichConnected && (
             <span className="field-hint">
@@ -458,11 +484,12 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
           <input
             ref={audioInput}
             type="file"
-            accept="audio/*"
+            accept="audio/*,.opus,.ogg,.oga,.m4a,.aac,.amr,.3gp"
+            multiple
             hidden
             onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) addAudio(file);
+              // Copied first: clearing the input empties its list.
+              addAudioFiles([...(e.target.files ?? [])]);
               e.target.value = '';
             }}
           />
