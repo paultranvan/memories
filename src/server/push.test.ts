@@ -171,7 +171,7 @@ describe('notifications when a memory is added', () => {
     fake.reply = async (m) => {
       await gate;
       if (m.token === TOKEN_S1) throw new Error('FCM down');
-      return 'invalid_token';
+      return { result: 'invalid_token', reason: '404 NOT_FOUND UNREGISTERED' };
     };
 
     // The answer comes while FCM has not answered yet.
@@ -258,14 +258,16 @@ describe('push log', () => {
     logged = [];
     fake.reply = async (m) => {
       if (m.token === TOKEN_S1) throw new Error('FCM: message refused (403 PERMISSION_DENIED)');
-      return 'invalid_token';
+      return { result: 'invalid_token', reason: '404 NOT_FOUND UNREGISTERED' };
     };
     const second = (await addMemory(alex.token, nb.id)).memory;
     await t.ctx.push.idle();
-    expect(logged).toEqual([
+    // The two devices answer in any order; the summary comes last.
+    expect(logged.slice(0, 2).sort()).toEqual([
+      'push: FCM: device forgotten (404 NOT_FOUND UNREGISTERED)',
       'push: FCM: message refused (403 PERMISSION_DENIED)',
-      `push: memory ${second.id}: 2 devices, 0 sent, 1 forgotten, 1 failed`,
     ]);
+    expect(logged.slice(2)).toEqual([`push: memory ${second.id}: 2 devices, 0 sent, 1 forgotten, 1 failed`]);
 
     // Sam's devices gone: nobody to tell.
     t.ctx.db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(sam.user.id);
@@ -273,6 +275,41 @@ describe('push log', () => {
     const third = (await addMemory(alex.token, nb.id)).memory;
     await t.ctx.push.idle();
     expect(logged).toEqual([`push: memory ${third.id}: no device to notify`]);
+    expectNothingPrivate();
+  });
+
+  it('logs why FCM refused a token it forgets, e.g. a wrong Firebase project', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const account: ServiceAccount = {
+      project_id: 'memories-test',
+      client_email: 'push@memories-test.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    };
+    const mismatch = {
+      error: {
+        code: 403,
+        status: 'PERMISSION_DENIED',
+        message: 'SenderId mismatch',
+        details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'SENDER_ID_MISMATCH' }],
+      },
+    };
+    const fetchStub = async (url: string | URL | Request) =>
+      String(url).includes('oauth2')
+        ? Response.json({ access_token: 'at', expires_in: 3600 })
+        : Response.json(mismatch, { status: 403 });
+    logged = [];
+    t = createTestApp({}, { push: createFcmSender(account, { fetch: fetchStub as typeof fetch }), log: (m) => logged.push(m) });
+    const { alex, sam, nb } = await sharedNotebook();
+    logged = [];
+    const { memory } = await addMemory(alex.token, nb.id);
+    await t.ctx.push.idle();
+
+    expect(tokensOf(sam.user.id)).toEqual([]);
+    expect(logged).toEqual([
+      'push: FCM: device forgotten (403 PERMISSION_DENIED SENDER_ID_MISMATCH)',
+      'push: FCM: device forgotten (403 PERMISSION_DENIED SENDER_ID_MISMATCH)',
+      `push: memory ${memory.id}: 2 devices, 0 sent, 2 forgotten, 0 failed`,
+    ]);
     expectNothingPrivate();
   });
 
@@ -386,9 +423,15 @@ describe('FCM client', () => {
         : Response.json(body, { status });
     const message = { token: 'device-1', title: 'Lou', body: 'x', data: {} };
     const unregistered = { error: { status: 'NOT_FOUND', details: [{ '@type': 'x', errorCode: 'UNREGISTERED' }] } };
-    expect(await createFcmSender(account, { fetch: reply(404, unregistered) as typeof fetch }).send(message)).toBe('invalid_token');
+    expect(await createFcmSender(account, { fetch: reply(404, unregistered) as typeof fetch }).send(message)).toEqual({
+      result: 'invalid_token',
+      reason: '404 NOT_FOUND UNREGISTERED',
+    });
     const badToken = { error: { status: 'INVALID_ARGUMENT', message: 'The registration token is not a valid FCM registration token' } };
-    expect(await createFcmSender(account, { fetch: reply(400, badToken) as typeof fetch }).send(message)).toBe('invalid_token');
+    expect(await createFcmSender(account, { fetch: reply(400, badToken) as typeof fetch }).send(message)).toEqual({
+      result: 'invalid_token',
+      reason: '400 INVALID_ARGUMENT',
+    });
     const badPayload = { error: { status: 'INVALID_ARGUMENT', message: 'Invalid JSON payload received.' } };
     await expect(createFcmSender(account, { fetch: reply(400, badPayload) as typeof fetch }).send(message)).rejects.toThrow(/400/);
     await expect(createFcmSender(account, { fetch: reply(503, {}) as typeof fetch }).send(message)).rejects.toThrow(/503/);

@@ -18,10 +18,12 @@ export interface PushMessage {
 
 /**
  * `invalid_token`: FCM no longer knows this device (app removed, token
- * replaced, another Firebase project): the token is to be forgotten. Any
+ * replaced, another Firebase project): the token is to be forgotten.
+ * `reason` describes FCM's refusal for the log (see `describeFcmError`),
+ * e.g. `403 PERMISSION_DENIED SENDER_ID_MISMATCH`: never the token. Any
  * other failure is thrown.
  */
-export type PushResult = 'sent' | 'invalid_token';
+export type PushResult = 'sent' | { result: 'invalid_token'; reason: string };
 
 export interface PushSender {
   send(message: PushMessage): Promise<PushResult>;
@@ -184,7 +186,9 @@ export function createFcmSender(
       if (res.ok) return 'sent';
       const body = await jsonOrNull(res);
       if (res.status === 401) cached = null;
-      if (isInvalidTokenError(res.status, body)) return 'invalid_token';
+      if (isInvalidTokenError(res.status, body)) {
+        return { result: 'invalid_token', reason: describeFcmError(res.status, body) };
+      }
       throw new Error(`FCM: message refused (${describeFcmError(res.status, body)})`);
     },
   };
@@ -269,10 +273,12 @@ export class PushNotifier {
         try {
           const text = (TEXTS[d.locale] ?? TEXTS.fr)(about.author);
           const result = await sender.send({ token: d.token, title: about.notebook, body: text, data: { ...data } });
-          if (result === 'invalid_token') {
+          if (result === 'sent') counts.sent++;
+          else {
             this.db.prepare('DELETE FROM push_tokens WHERE token = ?').run(d.token);
             counts.forgotten++;
-          } else counts.sent++;
+            this.log(`push: FCM: device forgotten (${result.reason})`);
+          }
         } catch (err) {
           counts.failed++;
           this.log(`push: ${(err as Error).message}`);
