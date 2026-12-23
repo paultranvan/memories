@@ -50,8 +50,18 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
     over WebCodecs) before upload, and refused when the device cannot. Loaded
     on demand; its workers need `worker-src blob:` in the CSP of `index.ts`.
     It only runs in a real browser: the client tests stand in for it.
+  - `lib/share-target.ts`: audio shared from other apps to the Android app.
+    Fetches the `content://` files the native plugin passes, keeps the audio
+    ones in memory and opens `/share` (`pages/Share.tsx`, pick a notebook);
+    the memory form takes them once. `lib/audio-files.ts` types untyped files
+    from their extension and reads durations without holding the form.
   - `i18n/fr.ts` defines the message keys; `en.ts` must provide the same ones.
 - `android/`: Capacitor project, committed. `npm run android:sync` refreshes it.
+  - `app/src/main/java/com/paultranvan/memories/ShareTargetPlugin.java`: the
+    app's own Capacitor plugin (registered in `MainActivity`), receiving
+    `SEND`/`SEND_MULTIPLE` intents for audio. It passes URIs, names and types
+    only, never copies, and refuses non-`content://` URIs and the app's own
+    providers.
 
 ## Conventions
 

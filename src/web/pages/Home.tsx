@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
 import type { NotebookSummary, OnThisDayItem } from '../../shared/api';
 import { api, ApiError } from '../api';
 import { Icon } from '../components/Icon';
-import { AuthedImage } from '../components/Media';
 import { MemoryCard } from '../components/MemoryCard';
+import { NotebookList } from '../components/NotebookList';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
-import { formatShortDate, today } from '../lib/dates';
+import { today } from '../lib/dates';
+import { sharedFiles } from '../lib/share-target';
 
 /** Extracts the token from a pasted invitation link (or a bare token). */
 export function inviteTokenFrom(input: string): string | null {
@@ -16,7 +17,7 @@ export function inviteTokenFrom(input: string): string | null {
 }
 
 export function Home() {
-  const { t, tn, locale } = useI18n();
+  const { t, tn } = useI18n();
   const navigate = useNavigate();
   const [notebooks, setNotebooks] = useState<NotebookSummary[] | null>(null);
   const [recalls, setRecalls] = useState<OnThisDayItem[]>([]);
@@ -27,10 +28,14 @@ export function Home() {
   const [invite, setInvite] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Files shared from another app while signed out wait for the sign-in, which lands here.
+  const shared = sharedFiles().length > 0;
+
   useEffect(() => {
+    if (shared) return;
     api.notebooks().then(setNotebooks, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));
     api.onThisDay(today()).then(setRecalls, () => setRecalls([]));
-  }, [t]);
+  }, [t, shared]);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -51,6 +56,8 @@ export function Home() {
     if (token) navigate(`/invite/${token}`);
     else setError(t('error.invite_invalid'));
   }
+
+  if (shared) return <Navigate to="/share" replace />;
 
   return (
     <Page
@@ -82,30 +89,7 @@ export function Home() {
         <h2 className="section-title">{t('home.notebooks')}</h2>
         {!notebooks && !error && <Spinner />}
         {notebooks?.length === 0 && <p className="empty">{t('home.empty')}</p>}
-        <div className="notebook-list">
-          {notebooks?.map((nb) => (
-            <Link key={nb.id} to={`/n/${nb.id}`} className="notebook-card">
-              <div className="notebook-cover">
-                {nb.coverMediaId ? (
-                  <AuthedImage path={`/media/${nb.coverMediaId}/thumb`} />
-                ) : (
-                  <span className="notebook-emoji">{nb.emoji || <Icon name="book" size={28} />}</span>
-                )}
-              </div>
-              <div className="notebook-info">
-                <h3>
-                  {nb.coverMediaId && nb.emoji ? `${nb.emoji} ` : ''}
-                  {nb.name}
-                </h3>
-                <p>
-                  {tn('home.memories', nb.memoryCount)}
-                  {nb.memberCount > 1 && ` · ${tn('home.members', nb.memberCount)}`}
-                </p>
-                {nb.lastOccurredOn && <p className="notebook-last">{formatShortDate(nb.lastOccurredOn, locale)}</p>}
-              </div>
-            </Link>
-          ))}
-        </div>
+        {notebooks && <NotebookList notebooks={notebooks} />}
 
         {panel === 'none' && (
           <div className="button-row">

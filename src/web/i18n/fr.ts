@@ -130,6 +130,11 @@ export const fr = {
   'audio.unplayable': 'Lecture impossible',
   'audio.micDenied': "L'accès au micro a été refusé.",
   'audio.micUnavailable': 'Micro indisponible sur cet appareil.',
+  'share.title': 'Ajouter à un carnet',
+  'share.received.one': '{n} audio reçu',
+  'share.received.other': '{n} audios reçus',
+  'share.pick': 'Dans quel carnet ?',
+  'share.noNotebook': "Vous n'avez pas encore de carnet. Annulez, créez-en un depuis l'accueil, puis partagez à nouveau.",
 
   'video.play': 'Lire la vidéo',
   'video.unplayable': 'Vidéo illisible',

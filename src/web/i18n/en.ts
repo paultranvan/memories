@@ -130,6 +130,11 @@ export const en: Record<MessageKey, string> = {
   'audio.unplayable': 'Cannot play',
   'audio.micDenied': 'Access to the microphone was refused.',
   'audio.micUnavailable': 'No microphone available on this device.',
+  'share.title': 'Add to a notebook',
+  'share.received.one': '{n} audio file received',
+  'share.received.other': '{n} audio files received',
+  'share.pick': 'Which notebook?',
+  'share.noNotebook': "You have no notebook yet. Cancel, create one from the home page, then share again.",
 
   'video.play': 'Play video',
   'video.unplayable': 'Video cannot be played',
