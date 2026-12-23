@@ -11,7 +11,7 @@ import { ApiError, type AppContext, type HonoEnv } from './context';
 import { openDb } from './db';
 import type { Env } from './env';
 import { newLoginLimiter, newRegisterLimiter } from './login-limiter';
-import { createFcmSender, PushNotifier, readServiceAccount } from './push';
+import { createFcmSender, PushNotifier, pushStartupLine, readServiceAccount } from './push';
 import { accountRoutes, publicAuthRoutes } from './routes/auth';
 import { immichRoutes } from './routes/immich';
 import { isUpload, mediaRoutes } from './routes/media';
@@ -32,12 +32,16 @@ const JSON_LIMIT = 64 * 1024;
  */
 export const HTTP_SERVER_OPTIONS = { requestTimeout: 30 * 60 * 1000 } as const;
 
-export function buildContext(env: Env): AppContext {
+/** `log` receives the server's own lines (push state, push failures); tests capture them. */
+export function buildContext(env: Env, opts: { log?: (message: string) => void } = {}): AppContext {
+  const log = opts.log ?? ((m: string) => console.error(m));
   mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
   const mediaDir = path.join(env.dataDir, 'media');
   mkdirSync(mediaDir, { recursive: true, mode: 0o700 });
   const db = openDb(path.join(env.dataDir, 'memories.db'));
-  const sender = env.fcmServiceAccountFile ? createFcmSender(readServiceAccount(env.fcmServiceAccountFile)) : null;
+  const account = env.fcmServiceAccountFile ? readServiceAccount(env.fcmServiceAccountFile) : null;
+  log(pushStartupLine(account));
+  const sender = account ? createFcmSender(account) : null;
   return {
     env,
     db,
@@ -45,7 +49,7 @@ export function buildContext(env: Env): AppContext {
     loginLimiter: newLoginLimiter(),
     registerLimiter: newRegisterLimiter(),
     version: VERSION,
-    push: new PushNotifier(db, sender),
+    push: new PushNotifier(db, sender, log),
   };
 }
 

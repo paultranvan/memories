@@ -17,10 +17,11 @@ export interface TestApp {
   close: () => void;
 }
 
-export function createTestApp(overrides: Partial<Env> = {}, opts: { push?: PushSender } = {}): TestApp {
+export function createTestApp(overrides: Partial<Env> = {}, opts: { push?: PushSender; log?: (message: string) => void } = {}): TestApp {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'memories-test-'));
   const env = { ...loadEnv({ NODE_ENV: 'test', DATA_DIR: dataDir, REGISTRATION: 'open' }), ...overrides };
-  const ctx = buildContext(env);
+  // Server lines are kept out of the test output unless a test listens to them.
+  const ctx = buildContext(env, { log: opts.log ?? (() => {}) });
   if (opts.push) ctx.push.setSender(opts.push);
   const app = buildApp(ctx);
 

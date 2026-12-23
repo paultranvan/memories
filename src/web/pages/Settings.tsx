@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { LOCALES, type ImmichStatus, type Locale, type ServerMeta } from '../../shared/api';
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { LOCALES, type ImmichStatus, type Locale, type PushTokenStatus, type ServerMeta } from '../../shared/api';
 import { api, ApiError, getServerUrl, isNative } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Page } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
+import { push, storedPushToken, type PushState } from '../lib/push';
 
 const LANGUAGE_NAMES: Record<Locale, string> = { fr: 'Français', en: 'English' };
 
@@ -166,6 +167,8 @@ export function Settings() {
         {immich?.connected && immichError && <ErrorNote>{immichError}</ErrorNote>}
       </section>
 
+      {isNative && <PushSettings />}
+
       <section className="section">
         <h2 className="section-title">{t('settings.password')}</h2>
         <form className="card form" onSubmit={changePassword}>
@@ -196,6 +199,78 @@ export function Settings() {
         </p>
       </section>
     </Page>
+  );
+}
+
+/** The state of push notifications on this device, and what the server says of it. */
+function PushSettings() {
+  const { t, locale } = useI18n();
+  const state = useSyncExternalStore(push.subscribe, push.getState);
+  const [server, setServer] = useState<PushTokenStatus | { failed: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const registeredAt = state.kind === 'registered' ? state.at : null;
+
+  useEffect(() => {
+    setServer(null);
+    const token = storedPushToken();
+    if (registeredAt === null || !token) return;
+    let current = true;
+    api.pushTokenStatus(token).then(
+      (status) => current && setServer(status),
+      (err: unknown) => current && setServer({ failed: errorMessage(t, err instanceof ApiError ? err.code : 'generic') }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [registeredAt]);
+
+  async function retry() {
+    setBusy(true);
+    try {
+      await push.retry();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const describe = (s: PushState): string => {
+    switch (s.kind) {
+      case 'registered':
+        return t('push.state.registered', {
+          date: new Date(s.at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }),
+        });
+      case 'error':
+        return s.source === 'api'
+          ? t('push.state.errorApi', { reason: `${errorMessage(t, s.reason)} (${s.reason})` })
+          : t('push.state.errorPlugin', { reason: s.reason });
+      default:
+        return t(`push.state.${s.kind}`);
+    }
+  };
+
+  return (
+    <section className="section">
+      <h2 className="section-title">{t('settings.notifications')}</h2>
+      <div className="card form" data-testid="push-settings">
+        {state.kind === 'error' ? <ErrorNote>{describe(state)}</ErrorNote> : <p className="note">{describe(state)}</p>}
+        {state.kind === 'registered' && (
+          <p className="field-hint">
+            {server === null
+              ? t('push.server.checking')
+              : 'failed' in server
+                ? t('push.server.failed', { reason: server.failed })
+                : `${t(server.registered ? 'push.server.registered' : 'push.server.unknown')} ${t(
+                    server.enabled ? 'push.server.enabled' : 'push.server.disabled',
+                  )}`}
+          </p>
+        )}
+        {state.kind !== 'unavailable' && (
+          <button type="button" className="button button-soft" disabled={busy} onClick={() => void retry()}>
+            {t('push.retry')}
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 

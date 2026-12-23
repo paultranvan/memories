@@ -26,6 +26,7 @@ beforeEach(() => {
   localStorage.clear();
   window.location.hash = '';
   vi.resetModules();
+  for (const fn of Object.values(pushPlugin)) fn.mockReset();
 });
 
 afterEach(() => {
@@ -486,6 +487,103 @@ describe('push notifications', () => {
     expect((await import('./lib/push')).pushAvailable).toBe(false);
     for (const fn of Object.values(pushPlugin)) expect(fn).not.toHaveBeenCalled();
     expect(requested.filter((r) => r.includes('/push-tokens'))).toEqual([]);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get()).toEqual({ n: 0 });
+  });
+
+  it('shows no notifications line in Settings outside the Android app', async () => {
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+    window.location.hash = '#/settings';
+    await screen.findByRole('button', { name: 'Se déconnecter' });
+    expect(screen.queryByText('Notifications')).toBeNull();
+    expect(screen.queryByTestId('push-settings')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+  });
+
+  /** The state machine with the plugin stood in for, against the real server. */
+  async function controller(deviceToken: string, permission = 'granted') {
+    const handlers: Record<string, (event: never) => void> = {};
+    pushPlugin.checkPermissions.mockResolvedValue({ receive: permission });
+    pushPlugin.requestPermissions.mockResolvedValue({ receive: permission });
+    pushPlugin.createChannel.mockResolvedValue(undefined);
+    pushPlugin.unregister.mockResolvedValue(undefined);
+    pushPlugin.addListener.mockImplementation(async (event: string, handler: (event: never) => void) => {
+      handlers[event] = handler;
+      return { remove: vi.fn() };
+    });
+    pushPlugin.register.mockImplementation(async () => {
+      handlers.registration?.({ value: deviceToken } as never);
+    });
+    const { api } = await import('./api');
+    const { createPushController } = await import('./lib/push');
+    const push = createPushController({
+      available: true,
+      load: async () => pushPlugin as never,
+      api,
+      now: () => 1_700_000_000_000,
+    });
+    const seen: string[] = [];
+    push.subscribe(() => seen.push(push.getState().kind));
+    return { push, seen, handlers };
+  }
+
+  it('moves to registered once the server has the token, and to error when it refuses', async () => {
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    const good = `tok-device-${'d'.repeat(40)}`;
+
+    const { push, seen } = await controller(good);
+    expect(push.getState()).toEqual({ kind: 'registering' });
+    await push.start('en', 'New memories');
+    await waitFor(() => expect(push.getState()).toEqual({ kind: 'registered', at: 1_700_000_000_000 }));
+    expect(seen).toEqual(['registering', 'registered']);
+    expect(pushPlugin.requestPermissions).not.toHaveBeenCalled();
+    expect(t.ctx.db.prepare('SELECT token, locale FROM push_tokens').all()).toEqual([{ token: good, locale: 'en' }]);
+    expect(localStorage.getItem('memories.pushToken')).toBe(good);
+    await push.stop(true);
+
+    // A token the server refuses (malformed): the API error code is kept.
+    const bad = await controller('bad token');
+    await bad.push.start('fr', 'Nouveaux souvenirs');
+    await waitFor(() => expect(bad.push.getState()).toEqual({ kind: 'error', source: 'api', reason: 'invalid_request' }));
+    await bad.push.stop(false);
+  });
+
+  it('keeps the plugin error, the denied state, and registers on return to the foreground once allowed', async () => {
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    const good = `tok-device-${'d'.repeat(40)}`;
+
+    const failing = await controller(good);
+    pushPlugin.register.mockImplementation(async () => {
+      failing.handlers.registrationError?.({ error: 'SERVICE_NOT_AVAILABLE' } as never);
+    });
+    await failing.push.start('fr', 'Nouveaux souvenirs');
+    expect(failing.push.getState()).toEqual({ kind: 'error', source: 'plugin', reason: 'SERVICE_NOT_AVAILABLE' });
+    await failing.push.stop(false);
+
+    // Denied at sign-in; allowed later in Android's settings.
+    const { push } = await controller(good, 'denied');
+    pushPlugin.register.mockClear();
+    await push.start('fr', 'Nouveaux souvenirs');
+    expect(push.getState()).toEqual({ kind: 'denied' });
+    expect(pushPlugin.register).not.toHaveBeenCalled();
+
+    pushPlugin.checkPermissions.mockResolvedValue({ receive: 'granted' });
+    pushPlugin.requestPermissions.mockClear();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(push.getState().kind).toBe('registered'));
+    // A return to the foreground never asks for the permission.
+    expect(pushPlugin.requestPermissions).not.toHaveBeenCalled();
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get()).toEqual({ n: 1 });
+
+    // Already registered: a further return does not register again.
+    pushPlugin.register.mockClear();
+    await push.resume();
+    expect(pushPlugin.register).not.toHaveBeenCalled();
+    await push.stop(true);
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get()).toEqual({ n: 0 });
   });
 });

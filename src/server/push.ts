@@ -18,10 +18,12 @@ export interface PushMessage {
 
 /**
  * `invalid_token`: FCM no longer knows this device (app removed, token
- * replaced, another Firebase project): the token is to be forgotten. Any
+ * replaced, another Firebase project): the token is to be forgotten.
+ * `reason` describes FCM's refusal for the log (see `describeFcmError`),
+ * e.g. `403 PERMISSION_DENIED SENDER_ID_MISMATCH`: never the token. Any
  * other failure is thrown.
  */
-export type PushResult = 'sent' | 'invalid_token';
+export type PushResult = 'sent' | { result: 'invalid_token'; reason: string };
 
 export interface PushSender {
   send(message: PushMessage): Promise<PushResult>;
@@ -77,6 +79,9 @@ export function signAssertion(account: ServiceAccount, nowSeconds: number): stri
 
 const tokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.number().positive() });
 
+/** Google's OAuth error answer, e.g. `{ "error": "invalid_grant" }`. */
+const oauthError = z.object({ error: z.string() });
+
 const fcmError = z.object({
   error: z.object({
     status: z.string().optional(),
@@ -84,6 +89,31 @@ const fcmError = z.object({
     details: z.array(z.object({ errorCode: z.string().optional() }).loose()).optional(),
   }),
 });
+
+/** Only short upper-case codes from Google reach the log: nothing else from its answer. */
+const safeCode = (value: string | undefined): string | null =>
+  value && /^[A-Za-z0-9_.-]{1,64}$/.test(value) ? value : null;
+
+/**
+ * What an FCM refusal says about itself, for the log: its HTTP status, then
+ * its `status` and `errorCode` when given, e.g. `403 PERMISSION_DENIED
+ * SENDER_ID_MISMATCH`. That is what tells a wrong key from a wrong project.
+ */
+export function describeFcmError(status: number, body: unknown): string {
+  const parsed = fcmError.safeParse(body);
+  if (!parsed.success) return String(status);
+  const codes = [parsed.data.error.status, ...(parsed.data.error.details ?? []).map((d) => d.errorCode)];
+  const safe = codes.map(safeCode).filter((c): c is string => c !== null);
+  return [String(status), ...new Set(safe)].join(' ');
+}
+
+async function jsonOrNull(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return null; // Not JSON: an outage page or a proxy.
+  }
+}
 
 /** Tells a dead or foreign device token from any other FCM refusal. */
 export function isInvalidTokenError(status: number, body: unknown): boolean {
@@ -119,7 +149,11 @@ export function createFcmSender(
       }).toString(),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`FCM: access token refused (${res.status})`);
+    if (!res.ok) {
+      const refused = oauthError.safeParse(await jsonOrNull(res));
+      const code = refused.success ? safeCode(refused.data.error) : null;
+      throw new Error(`FCM: access token refused (${res.status}${code ? ` ${code}` : ''})`);
+    }
     const answer = tokenAnswer.parse(await res.json());
     // A minute of margin, so that a token is never used as it expires.
     cached = { token: answer.access_token, expiresAt: now() + (answer.expires_in - 60) * 1000 };
@@ -150,15 +184,12 @@ export function createFcmSender(
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (res.ok) return 'sent';
-      let body: unknown = null;
-      try {
-        body = await res.json();
-      } catch {
-        // Not JSON: an outage page or a proxy.
-      }
+      const body = await jsonOrNull(res);
       if (res.status === 401) cached = null;
-      if (isInvalidTokenError(res.status, body)) return 'invalid_token';
-      throw new Error(`FCM: message refused (${res.status})`);
+      if (isInvalidTokenError(res.status, body)) {
+        return { result: 'invalid_token', reason: describeFcmError(res.status, body) };
+      }
+      throw new Error(`FCM: message refused (${describeFcmError(res.status, body)})`);
     },
   };
 }
@@ -168,9 +199,17 @@ const TEXTS: Record<Locale, (author: string) => string> = {
   en: (author) => `${author} added a memory`,
 };
 
+/** The startup line that says whether this server can send notifications. */
+export function pushStartupLine(account: ServiceAccount | null): string {
+  return account
+    ? `push: enabled (Firebase project ${account.project_id})`
+    : 'push: disabled (FCM_SERVICE_ACCOUNT_FILE not set)';
+}
+
 /**
  * Sends notifications in the background: the request that triggers them
- * never waits for FCM, and a failure is only logged.
+ * never waits for FCM, and a failure is only logged. Each added memory gets
+ * one summary line, with counts only: never a token, a name or any content.
  */
 export class PushNotifier {
   private readonly inFlight = new Set<Promise<void>>();
@@ -210,7 +249,10 @@ export class PushNotifier {
     const about = this.db
       .prepare('SELECT n.name AS notebook, u.display_name AS author FROM notebooks n, users u WHERE n.id = ? AND u.id = ?')
       .get(notebookId, authorId) as { notebook: string; author: string } | undefined;
-    if (!about) return;
+    if (!about) {
+      this.log(`push: memory ${memoryId}: no device to notify`);
+      return;
+    }
     const devices = this.db
       .prepare(
         `SELECT p.token, COALESCE(p.locale, u.locale, 'fr') AS locale
@@ -220,17 +262,33 @@ export class PushNotifier {
          WHERE p.user_id <> ?`,
       )
       .all(notebookId, authorId) as { token: string; locale: Locale }[];
+    if (devices.length === 0) {
+      this.log(`push: memory ${memoryId}: no device to notify`);
+      return;
+    }
     const data: MemoryAddedPushData = { memoryId, notebookId };
+    const counts = { sent: 0, forgotten: 0, failed: 0 };
     await Promise.all(
       devices.map(async (d) => {
         try {
           const text = (TEXTS[d.locale] ?? TEXTS.fr)(about.author);
           const result = await sender.send({ token: d.token, title: about.notebook, body: text, data: { ...data } });
-          if (result === 'invalid_token') this.db.prepare('DELETE FROM push_tokens WHERE token = ?').run(d.token);
+          if (result === 'sent') counts.sent++;
+          else {
+            this.db.prepare('DELETE FROM push_tokens WHERE token = ?').run(d.token);
+            counts.forgotten++;
+            this.log(`push: FCM: device forgotten (${result.reason})`);
+          }
         } catch (err) {
+          counts.failed++;
           this.log(`push: ${(err as Error).message}`);
         }
       }),
+    );
+    const n = devices.length;
+    this.log(
+      `push: memory ${memoryId}: ${n} device${n === 1 ? '' : 's'}, ` +
+        `${counts.sent} sent, ${counts.forgotten} forgotten, ${counts.failed} failed`,
     );
   }
 }
