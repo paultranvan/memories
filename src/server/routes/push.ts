@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { LOCALES, PUSH_PLATFORMS } from '../../shared/api';
+import { LOCALES, PUSH_PLATFORMS, type PushTokenStatus } from '../../shared/api';
 import type { AppContext, HonoEnv } from '../context';
 import { parseJson } from '../validate';
 
@@ -17,7 +17,7 @@ const registerSchema = z.object({
   locale: z.enum(LOCALES).optional(),
 });
 
-const removeSchema = z.object({ token });
+const tokenSchema = z.object({ token });
 
 /** Devices kept per account; the least recently refreshed ones go first. */
 const MAX_TOKENS_PER_USER = 20;
@@ -56,9 +56,19 @@ export function pushRoutes(ctx: AppContext): Hono<HonoEnv> {
   // Forgets this device. Only the user's own tokens can go; the answer is the
   // same either way, so it tells nothing about other accounts.
   app.delete('/push-tokens', async (c) => {
-    const input = await parseJson(c, removeSchema);
+    const input = await parseJson(c, tokenSchema);
     ctx.db.prepare('DELETE FROM push_tokens WHERE token = ? AND user_id = ?').run(input.token, c.get('user').id);
     return c.body(null, 204);
+  });
+
+  // Whether the server can send at all, and whether this device is registered
+  // for the current user. Another account's token answers like an unknown one.
+  app.post('/push-tokens/status', async (c) => {
+    const input = await parseJson(c, tokenSchema);
+    const row = ctx.db
+      .prepare('SELECT 1 FROM push_tokens WHERE token = ? AND user_id = ?')
+      .get(input.token, c.get('user').id);
+    return c.json({ enabled: ctx.push.enabled, registered: row !== undefined } satisfies PushTokenStatus);
   });
 
   return app;

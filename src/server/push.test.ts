@@ -32,11 +32,14 @@ class FakeSender implements PushSender {
 
 let t: TestApp;
 let fake: FakeSender;
+/** Every line the server logged in the current test. */
+let logged: string[];
 afterEach(() => t.close());
 
 function start(withSender = true): void {
   fake = new FakeSender();
-  t = createTestApp({}, withSender ? { push: fake } : {});
+  logged = [];
+  t = createTestApp({}, { ...(withSender ? { push: fake } : {}), log: (m) => logged.push(m) });
 }
 
 const tokensOf = (userId: string) =>
@@ -163,7 +166,6 @@ describe('notifications when a memory is added', () => {
   it('answers 201 whatever FCM does, and forgets the tokens it reports dead', async () => {
     start();
     const { alex, sam, nb } = await sharedNotebook();
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     fake.reply = async (m) => {
@@ -180,8 +182,7 @@ describe('notifications when a memory is added', () => {
 
     expect(fake.sent).toHaveLength(2);
     expect(tokensOf(sam.user.id).map((r) => r.token)).toEqual([TOKEN_S1]);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('FCM down'));
-    log.mockRestore();
+    expect(logged).toContain('push: FCM down');
   });
 
   it('works without FCM configured, and sends nothing', async () => {
@@ -207,6 +208,109 @@ describe('notifications when a memory is added', () => {
     await addMemory(alex.token, nb.id);
     await t.ctx.push.idle();
     expect(fake.sent.map((m) => m.token).sort()).toEqual([TOKEN_S1, TOKEN_S2]);
+  });
+});
+
+describe('push log', () => {
+  const ALL_TOKENS = [TOKEN_A, TOKEN_S1, TOKEN_S2];
+  function expectNothingPrivate(): void {
+    for (const line of logged) {
+      for (const tok of ALL_TOKENS) expect(line).not.toContain(tok);
+      expect(line).not.toMatch(/Secret|alex|sam|Lou/);
+    }
+  }
+
+  it('says at startup whether push is enabled', () => {
+    start(false);
+    expect(logged).toEqual(['push: disabled (FCM_SERVICE_ACCOUNT_FILE not set)']);
+    t.close();
+
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const dir = mkdtempSync(path.join(tmpdir(), 'memories-fcm-'));
+    try {
+      const file = path.join(dir, 'sa.json');
+      writeFileSync(
+        file,
+        JSON.stringify({
+          project_id: 'memories-test',
+          client_email: 'push@memories-test.iam.gserviceaccount.com',
+          private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+        }),
+      );
+      logged = [];
+      t = createTestApp({ fcmServiceAccountFile: file }, { log: (m) => logged.push(m) });
+      expect(t.ctx.push.enabled).toBe(true);
+      expect(logged).toEqual(['push: enabled (Firebase project memories-test)']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sums up each added memory with counts only', async () => {
+    start();
+    const { alex, sam, nb } = await sharedNotebook();
+    logged = [];
+    const { memory } = await addMemory(alex.token, nb.id);
+    await t.ctx.push.idle();
+    expect(logged).toEqual([`push: memory ${memory.id}: 2 devices, 2 sent, 0 forgotten, 0 failed`]);
+
+    // One dead token, one failure.
+    logged = [];
+    fake.reply = async (m) => {
+      if (m.token === TOKEN_S1) throw new Error('FCM: message refused (403 PERMISSION_DENIED)');
+      return 'invalid_token';
+    };
+    const second = (await addMemory(alex.token, nb.id)).memory;
+    await t.ctx.push.idle();
+    expect(logged).toEqual([
+      'push: FCM: message refused (403 PERMISSION_DENIED)',
+      `push: memory ${second.id}: 2 devices, 0 sent, 1 forgotten, 1 failed`,
+    ]);
+
+    // Sam's devices gone: nobody to tell.
+    t.ctx.db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(sam.user.id);
+    logged = [];
+    const third = (await addMemory(alex.token, nb.id)).memory;
+    await t.ctx.push.idle();
+    expect(logged).toEqual([`push: memory ${third.id}: no device to notify`]);
+    expectNothingPrivate();
+  });
+
+  it('logs nothing per memory when push is disabled', async () => {
+    start(false);
+    const { alex, nb } = await sharedNotebook();
+    logged = [];
+    await addMemory(alex.token, nb.id);
+    await t.ctx.push.idle();
+    expect(logged).toEqual([]);
+  });
+});
+
+describe('push token status', () => {
+  const status = (sessionToken: string, token: string) =>
+    t.call('POST', '/api/push-tokens/status', { token: sessionToken, body: { token } });
+
+  it('tells whether this token is registered for the current user, and whether push is enabled', async () => {
+    start();
+    const { alex, sam } = await sharedNotebook();
+    expect(await (await status(alex.token, TOKEN_A)).json()).toEqual({ enabled: true, registered: true });
+    expect(await (await status(alex.token, `tok-unknown-${'u'.repeat(40)}`)).json()).toEqual({ enabled: true, registered: false });
+    // Sam's token answers like an unknown one for Alex.
+    expect(await (await status(alex.token, TOKEN_S1)).json()).toEqual({ enabled: true, registered: false });
+    expect(await (await status(sam.token, TOKEN_S1)).json()).toEqual({ enabled: true, registered: true });
+  });
+
+  it('says when the server cannot send', async () => {
+    start(false);
+    const { alex } = await sharedNotebook();
+    expect(await (await status(alex.token, TOKEN_A)).json()).toEqual({ enabled: false, registered: true });
+  });
+
+  it('needs a session and a well-formed token', async () => {
+    start();
+    const alex = await t.register('alex');
+    expect((await t.call('POST', '/api/push-tokens/status', { body: { token: TOKEN_A } })).status).toBe(401);
+    expect((await status(alex.token, 'short')).status).toBe(400);
   });
 });
 
@@ -288,6 +392,19 @@ describe('FCM client', () => {
     const badPayload = { error: { status: 'INVALID_ARGUMENT', message: 'Invalid JSON payload received.' } };
     await expect(createFcmSender(account, { fetch: reply(400, badPayload) as typeof fetch }).send(message)).rejects.toThrow(/400/);
     await expect(createFcmSender(account, { fetch: reply(503, {}) as typeof fetch }).send(message)).rejects.toThrow(/503/);
+    // FCM's own status and error code are kept: they tell a wrong key from a wrong project.
+    const denied = { error: { status: 'PERMISSION_DENIED', message: 'x', details: [{ errorCode: 'THIRD_PARTY_AUTH_ERROR' }] } };
+    await expect(createFcmSender(account, { fetch: reply(403, denied) as typeof fetch }).send(message)).rejects.toThrow(
+      'FCM: message refused (403 PERMISSION_DENIED THIRD_PARTY_AUTH_ERROR)',
+    );
+    const odd = { error: { status: 'BAD\nINJECTED line', details: [{ errorCode: 'device-1 secret' }] } };
+    await expect(createFcmSender(account, { fetch: reply(500, odd) as typeof fetch }).send(message)).rejects.toThrow(
+      /^FCM: message refused \(500\)$/,
+    );
+    const tokenRefused = async () => Response.json({ error: 'invalid_grant', error_description: 'x' }, { status: 400 });
+    await expect(createFcmSender(account, { fetch: tokenRefused as typeof fetch }).send(message)).rejects.toThrow(
+      'FCM: access token refused (400 invalid_grant)',
+    );
     expect(isInvalidTokenError(403, { error: { details: [{ errorCode: 'SENDER_ID_MISMATCH' }] } })).toBe(true);
     expect(isInvalidTokenError(403, { error: { details: [{ errorCode: 'THIRD_PARTY_AUTH_ERROR' }] } })).toBe(false);
   });

@@ -159,6 +159,21 @@ export interface PushTokenRemoval {
   token: string;
 }
 
+/** Body of `POST /api/push-tokens/status`: the token stays out of URLs and proxy logs. */
+export interface PushTokenStatusQuery {
+  token: string;
+}
+
+/**
+ * Answer of `POST /api/push-tokens/status`: whether the server can send
+ * notifications at all, and whether this token is registered for the
+ * current user (another account's token answers `false`).
+ */
+export interface PushTokenStatus {
+  enabled: boolean;
+  registered: boolean;
+}
+
 /** `data` of the push notification sent when a memory is added. */
 export interface MemoryAddedPushData {
   memoryId: string;

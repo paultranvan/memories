@@ -70,6 +70,13 @@ service-account key of the same Firebase project; unset, nothing is sent. A
 notification carries the notebook's name and the author's name, never the
 memory itself.
 
+To find where notifications stop: the server logs at startup whether push is
+enabled (and for which Firebase project), then one line per added memory with
+counts only (devices, sent, forgotten, failed) and FCM's error code for each
+refusal. In the app, Settings › Notifications shows this device's state, what
+the server knows of it, and a button to register again. A permission granted
+in Android's settings is picked up when the app returns to the foreground.
+
 The SDK needs `platform-tools`, `platforms;android-37.0` and
 `build-tools;36.0.0`; with the licences accepted, Gradle fetches what is missing.
 

@@ -17,6 +17,8 @@ import type {
   OnThisDayItem,
   PushTokenInput,
   PushTokenRemoval,
+  PushTokenStatus,
+  PushTokenStatusQuery,
   ServerMeta,
   UserDTO,
 } from '../shared/api';
@@ -197,6 +199,8 @@ export const api = {
 
   registerPushToken: (input: PushTokenInput) => json<void>('PUT', '/push-tokens', input),
   unregisterPushToken: (token: string) => json<void>('DELETE', '/push-tokens', { token } satisfies PushTokenRemoval),
+  pushTokenStatus: (token: string) =>
+    json<PushTokenStatus>('POST', '/push-tokens/status', { token } satisfies PushTokenStatusQuery),
 
   /** Fetches a protected file (image, audio) with the session. */
   blob: async (path: string) => (await send('GET', path)).blob(),
