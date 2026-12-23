@@ -54,6 +54,15 @@ const AUDIO_TYPES: Record<string, string> = {
   'audio/3gpp': '3gp',
   'audio/amr': 'amr',
   'audio/flac': 'flac',
+  // Aliases used by messaging and recorder apps (WhatsApp voice notes are Ogg/Opus).
+  'audio/opus': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/x-aac': 'aac',
+  'audio/m4a': 'm4a',
+  'audio/mp3': 'mp3',
+  'audio/x-flac': 'flac',
+  'audio/wave': 'wav',
+  'audio/vnd.wave': 'wav',
   // Some browsers label an audio-only WebM/MP4 recording as video.
   'video/webm': 'webm',
   'video/mp4': 'm4a',

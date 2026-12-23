@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './auth';
 import { ErrorNote, Spinner } from './components/Page';
 import { I18nProvider, useI18n } from './i18n';
 import { listenToNotificationTaps, startPush } from './lib/push';
+import { listenToShares } from './lib/share-target';
 import { Home } from './pages/Home';
 import { Invite } from './pages/Invite';
 import { Login } from './pages/Login';
@@ -15,6 +16,7 @@ import { MemoryDetail } from './pages/MemoryDetail';
 import { MemoryEditor } from './pages/MemoryEditor';
 import { NotebookSettings } from './pages/NotebookSettings';
 import { Settings } from './pages/Settings';
+import { Share } from './pages/Share';
 import { Timeline } from './pages/Timeline';
 
 function RequireAuth() {
@@ -62,6 +64,7 @@ function App() {
           <Route element={<RequireAuth />}>
             <Route path="/" element={<Home />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/share" element={<Share />} />
             <Route path="/n/:id" element={<Timeline />} />
             <Route path="/n/:id/new" element={<MemoryEditor mode="create" />} />
             <Route path="/n/:id/settings" element={<NotebookSettings />} />
@@ -77,6 +80,7 @@ function App() {
 
 // Exported so that the tests can unmount the app between two cases.
 void listenToNotificationTaps();
+void listenToShares();
 
 export const root = createRoot(document.getElementById('root')!);
 root.render(

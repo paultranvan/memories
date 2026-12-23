@@ -505,6 +505,24 @@ textarea:focus-visible {
   margin-bottom: 16px;
 }
 
+/* Audio files shared from another app, on /share. */
+.share-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
 .notebook-card {
   display: flex;
   gap: 14px;

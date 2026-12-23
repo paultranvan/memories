@@ -16,6 +16,10 @@ milestones. Text, photos and voice recordings, in notebooks that several people
   sent (720p, about 15 MB per minute), or linked from Immich: the video is
   copied as Immich plays it (its web transcode when there is one), with its
   preview as poster, under the same size limit as an upload.
+- **Audio** is recorded in the app or imported as files, such as voice notes
+  saved from WhatsApp or Telegram. In the Android app, a voice note can also be
+  shared from another app (Share → Memories): pick a notebook and the memory
+  form opens with the audio attached.
 - **"On this day"** brings back the memories of the same day in earlier years.
 - French and English interface.
 
@@ -41,8 +45,8 @@ npm start        # run the build
 required. The first account can be created freely; every later one needs an
 invitation to a notebook (`REGISTRATION=invite`, the default).
 
-Recording audio needs a secure page: HTTPS, or `localhost`. Over plain HTTP the
-editor offers to import an audio file instead.
+Recording audio needs a secure page: HTTPS, or `localhost`. Importing audio
+files works everywhere.
 
 ## Android
 

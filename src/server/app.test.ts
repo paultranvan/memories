@@ -439,6 +439,26 @@ describe('media', () => {
     expect((await t.call('GET', `/api/media/${media.id}/thumb`, { token })).status).toBe(404);
   });
 
+  it('stores voice notes typed with the aliases of messaging apps under a canonical type', async () => {
+    const { token } = await t.register('alex');
+    const nb = await notebook(token);
+    const m = await memory(token, nb.id, {});
+    const cases: Array<[string, string, string]> = [
+      ['audio/opus', 'PTT-1.opus', 'audio/ogg'],
+      ['application/ogg', 'note.ogg', 'audio/ogg'],
+      ['audio/x-aac', 'note.aac', 'audio/aac'],
+      ['audio/m4a', 'note.m4a', 'audio/mp4'],
+    ];
+    for (const [declared, name, stored] of cases) {
+      const res = await upload(token, m.id, new File([new Uint8Array([1, 2, 3])], name, { type: declared }), { kind: 'audio' });
+      expect(res.status).toBe(201);
+      const media = (await res.json()) as MediaDTO;
+      expect(media.mime).toBe(stored);
+      const audio = await t.call('GET', `/api/media/${media.id}/audio`, { token });
+      expect(audio.headers.get('content-type')).toBe(stored);
+    }
+  });
+
   it('refuses files that are not what they claim to be', async () => {
     const { token } = await t.register('alex');
     const nb = await notebook(token);
