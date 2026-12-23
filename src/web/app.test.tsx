@@ -457,6 +457,44 @@ describe('the app, from first launch to a shared memory', () => {
     expect(window.location.hash).toBe('#/');
   });
 
+  it('ignores the notebook list that arrives after the share page was cancelled', async () => {
+    const alex = await t.register('alex');
+    await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } });
+    localStorage.setItem('memories.token', alex.token);
+
+    await start();
+    await screen.findByRole('link', { name: /Lou/ });
+    // Hold back the answers to the notebook list asked for by the share page
+    // (StrictMode asks twice), not those of the home page.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let holding = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = route(input, init);
+      const list = String(input).endsWith('/api/notebooks') && (init?.method ?? 'GET') === 'GET';
+      if (list && window.location.hash === '#/share') {
+        holding = true;
+        await held;
+      }
+      return response;
+    });
+    const { receiveSharedFiles } = await import('./lib/share-target');
+    receiveSharedFiles([new File([new Uint8Array([1, 2, 3])], 'note.m4a', { type: 'audio/mp4' })]);
+    await screen.findByText('Dans quel carnet ?');
+    await waitFor(() => expect(holding).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    await screen.findByRole('link', { name: /Lou/ });
+    expect(window.location.hash).toBe('#/');
+
+    // The late answer, with a single notebook, must not open its form.
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(window.location.hash).toBe('#/');
+    expect(screen.queryByText('Dans quel carnet ?')).toBeNull();
+    expect(document.querySelector('.editor-actions')).toBeNull();
+  });
+
   it('keeps audio shared while signed out until the sign-in, then opens the only notebook', async () => {
     const alex = await t.register('alex');
     const lou = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
@@ -464,10 +502,11 @@ describe('the app, from first launch to a shared memory', () => {
     URL.revokeObjectURL = () => {};
 
     await start();
-    await screen.findByRole('button', { name: 'Se connecter' });
+    const before = await screen.findByRole('button', { name: 'Se connecter' });
     const { receiveSharedFiles } = await import('./lib/share-target');
     receiveSharedFiles([new File([new Uint8Array([1, 2, 3, 4])], 'note.m4a', { type: 'audio/mp4' })]);
-    await screen.findByRole('button', { name: 'Se connecter' });
+    // /share sends back to a new sign-in form: type in that one, not in the one it replaces.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Se connecter' })).not.toBe(before));
 
     await type('E-mail', 'alex@example.test');
     await type('Mot de passe', 'password-alex');

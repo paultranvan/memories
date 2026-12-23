@@ -19,14 +19,22 @@ export function Share() {
 
   useEffect(() => {
     if (!waiting) return;
+    // A late answer must not act once the page is left (Cancel, back, another link).
+    let active = true;
     api.notebooks().then(
       (list) => {
+        if (!active) return;
         // Only one place to go: straight to its form.
         if (list.length === 1) navigate(`/n/${list[0]!.id}/new`, { replace: true });
         else setNotebooks(list);
       },
-      (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')),
+      (err) => {
+        if (active) setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
+      },
     );
+    return () => {
+      active = false;
+    };
   }, [waiting, navigate, t]);
 
   if (!waiting) return <Navigate to="/" replace />;
