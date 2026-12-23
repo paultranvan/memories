@@ -191,10 +191,16 @@ export function Settings() {
         <p className="field-hint">
           {t('settings.about', {
             app: import.meta.env.VITE_APP_VERSION || 'dev',
-            server: meta ? (meta.committedOn ? `${meta.commit} (${meta.committedOn})` : meta.commit) : '…',
+            server: meta ? (serverBuild(meta) ?? t('settings.unknownVersion')) : '…',
           })}
         </p>
       </section>
     </Page>
   );
+}
+
+/** E.g. `1f23e2a (2026-12-22)`, `dev`, or null for a server too old to say which commit it runs. */
+function serverBuild(meta: ServerMeta): string | null {
+  if (!meta.commit) return null;
+  return meta.committedOn ? `${meta.commit} (${meta.committedOn})` : meta.commit;
 }

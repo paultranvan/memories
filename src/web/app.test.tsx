@@ -514,4 +514,44 @@ describe('about', () => {
     window.location.hash = '#/settings';
     expect(await screen.findByText('Appli dev · Serveur dev')).toBeTruthy();
   });
+
+  // Answers `/api/meta` from the real server, with its build fields replaced as `edit` says.
+  function serveMeta(edit: (meta: Record<string, unknown>) => void) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await route(input, init);
+      if (!String(input).endsWith('/api/meta')) return response;
+      const meta = (await response.json()) as Record<string, unknown>;
+      edit(meta);
+      return new Response(JSON.stringify(meta), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+  }
+
+  it('shows the commit and its date for a server built from a release archive', async () => {
+    serveMeta((meta) => {
+      meta.commit = '1f23e2a';
+      meta.committedOn = '2026-12-22';
+    });
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+
+    window.location.hash = '#/settings';
+    expect(await screen.findByText('Appli dev · Serveur 1f23e2a (2026-12-22)')).toBeTruthy();
+  });
+
+  it('says the version is unknown for a server older than the commit field', async () => {
+    serveMeta((meta) => {
+      delete meta.commit;
+      delete meta.committedOn;
+    });
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+
+    window.location.hash = '#/settings';
+    expect(await screen.findByText('Appli dev · Serveur version inconnue')).toBeTruthy();
+    expect(screen.queryByText(/undefined/)).toBeNull();
+  });
 });

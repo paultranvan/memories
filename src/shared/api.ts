@@ -14,10 +14,13 @@ export interface ServerMeta {
   name: 'memories';
   /** Kept for compatibility: not the deployed code, see `commit`. */
   version: string;
-  /** Short hash of the commit the server was built from, or `dev` outside a release archive. */
-  commit: string;
-  /** Date of that commit, `YYYY-MM-DD`, or null when `commit` is `dev`. */
-  committedOn: string | null;
+  /**
+   * Short hash of the commit the server was built from, or `dev` outside a release archive.
+   * Absent from servers older than this field: the client must not rely on it.
+   */
+  commit?: string;
+  /** Date of that commit, `YYYY-MM-DD`, or null when `commit` is `dev`. Absent from older servers. */
+  committedOn?: string | null;
   /** bootstrap: no account exists yet, the first one can be created freely. */
   registration: 'open' | 'invite' | 'bootstrap';
   /** Largest file the server accepts in one upload, in bytes (for a video, with its poster). */

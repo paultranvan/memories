@@ -167,6 +167,7 @@ export const fr = {
   'settings.signOut': 'Se déconnecter',
   'settings.server': 'Serveur : {server}',
   'settings.about': 'Appli {app} · Serveur {server}',
+  'settings.unknownVersion': 'version inconnue',
 
   'error.generic': "Quelque chose n'a pas fonctionné. Réessayez.",
   'error.network': 'Le serveur est injoignable. Vérifiez la connexion.',
