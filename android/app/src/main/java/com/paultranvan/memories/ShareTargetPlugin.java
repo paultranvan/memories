@@ -78,10 +78,20 @@ public class ShareTargetPlugin extends Plugin {
      * providers (its FileProvider) could point at its private files.
      */
     private boolean isForeignContent(Uri uri) {
-        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return false;
-        String authority = uri.getAuthority();
-        String pkg = getContext().getPackageName();
-        return authority != null && !authority.isEmpty() && !authority.startsWith(pkg);
+        return uri != null && isForeignContent(uri.getScheme(), uri.getAuthority(), getContext().getPackageName());
+    }
+
+    /**
+     * The rule itself, on plain strings so that it can be tested off a device.
+     * Android resolves "userId@authority" to the provider named after the "@"
+     * (ContentProvider.getAuthorityWithoutUserId), so a qualified authority
+     * could reach this app's own provider: such addresses are refused, as is
+     * any authority that is the app's package or starts with it.
+     */
+    static boolean isForeignContent(String scheme, String authority, String pkg) {
+        if (!ContentResolver.SCHEME_CONTENT.equals(scheme)) return false;
+        if (authority == null || authority.isEmpty() || authority.indexOf('@') >= 0) return false;
+        return !authority.startsWith(pkg);
     }
 
     @SuppressWarnings("deprecation")
