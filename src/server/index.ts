@@ -4,6 +4,7 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { secureHeaders } from 'hono/secure-headers';
+import { describeBuild } from './build-info';
 import { buildApp, buildContext, HTTP_SERVER_OPTIONS } from './app';
 import { loadEnv } from './env';
 
@@ -41,7 +42,7 @@ if (existsSync(path.join(webDir, 'index.html'))) {
 }
 
 const server = serve({ fetch: app.fetch, hostname: env.host, port: env.port, serverOptions: HTTP_SERVER_OPTIONS }, (info) => {
-  console.log(`memories ${ctx.version} listening on http://${info.address}:${info.port} (${env.nodeEnv})`);
+  console.log(`memories ${describeBuild()} listening on http://${info.address}:${info.port} (${env.nodeEnv})`);
 });
 
 function shutdown(): void {

@@ -166,6 +166,8 @@ export const en: Record<MessageKey, string> = {
   'settings.passwordChanged': 'Password changed.',
   'settings.signOut': 'Sign out',
   'settings.server': 'Server: {server}',
+  'settings.about': 'App {app} · Server {server}',
+  'settings.unknownVersion': 'unknown version',
 
   'error.generic': 'Something went wrong. Try again.',
   'error.network': 'The server cannot be reached. Check your connection.',

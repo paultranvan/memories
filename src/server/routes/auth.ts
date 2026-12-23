@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { LOCALES, type AuthResponse, type ServerMeta, type UserDTO } from '../../shared/api';
 import { createSession } from '../auth';
+import { BUILD_INFO } from '../build-info';
 import { clientAddress } from '../client-address';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
 import { DUMMY_PASSWORD_HASH, hashPassword, hashToken, verifyPassword } from '../crypto';
@@ -40,6 +41,8 @@ export function publicAuthRoutes(ctx: AppContext): Hono<HonoEnv> {
     const meta: ServerMeta = {
       name: 'memories',
       version: ctx.version,
+      commit: BUILD_INFO.commit,
+      committedOn: BUILD_INFO.committedOn,
       registration: userCount(ctx) === 0 ? 'bootstrap' : ctx.env.registration,
       maxUploadBytes: ctx.env.maxUploadBytes,
     };
