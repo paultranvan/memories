@@ -489,3 +489,29 @@ describe('push notifications', () => {
     expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM push_tokens').get()).toEqual({ n: 0 });
   });
 });
+
+describe('about', () => {
+  it('shows the app version and the server commit in the settings', async () => {
+    vi.stubEnv('VITE_APP_VERSION', '0.1.7');
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+
+    window.location.hash = '#/settings';
+    expect(await screen.findByText('Appli 0.1.7 · Serveur dev')).toBeTruthy();
+  });
+
+  it('shows dev for an app built without a version', async () => {
+    const alex = await t.register('alex');
+    localStorage.setItem('memories.token', alex.token);
+    await start();
+    await screen.findByRole('button', { name: 'Nouveau carnet' });
+
+    window.location.hash = '#/settings';
+    expect(await screen.findByText('Appli dev · Serveur dev')).toBeTruthy();
+  });
+});
