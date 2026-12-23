@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { LOCALES, type ImmichStatus, type Locale, type PushTokenStatus } from '../../shared/api';
+import { LOCALES, type ImmichStatus, type Locale, type PushTokenStatus, type ServerMeta } from '../../shared/api';
 import { api, ApiError, getServerUrl, isNative } from '../api';
 import { useAuth } from '../auth';
 import { ErrorNote, Page } from '../components/Page';
@@ -23,10 +23,13 @@ export function Settings() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const [meta, setMeta] = useState<ServerMeta | null>(null);
+
   const message = (err: unknown) => errorMessage(t, err instanceof ApiError ? err.code : 'generic');
 
   useEffect(() => {
     api.immichStatus().then(setImmich, () => setImmich({ connected: false, baseUrl: null }));
+    api.meta().then(setMeta, () => setMeta(null));
   }, []);
 
   async function saveProfile(e: FormEvent) {
@@ -188,6 +191,12 @@ export function Settings() {
           {t('settings.signOut')}
         </button>
         {isNative && <p className="field-hint">{t('settings.server', { server: getServerUrl() })}</p>}
+        <p className="field-hint">
+          {t('settings.about', {
+            app: import.meta.env.VITE_APP_VERSION || 'dev',
+            server: meta ? (serverBuild(meta) ?? t('settings.unknownVersion')) : '…',
+          })}
+        </p>
       </section>
     </Page>
   );
@@ -263,4 +272,10 @@ function PushSettings() {
       </div>
     </section>
   );
+}
+
+/** E.g. `1f23e2a (2026-12-22)`, `dev`, or null for a server too old to say which commit it runs. */
+function serverBuild(meta: ServerMeta): string | null {
+  if (!meta.commit) return null;
+  return meta.committedOn ? `${meta.commit} (${meta.committedOn})` : meta.commit;
 }

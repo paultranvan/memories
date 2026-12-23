@@ -181,6 +181,8 @@ export const fr = {
   'push.server.disabled': "Le serveur n'est pas configuré pour envoyer des notifications.",
   'push.server.failed': 'État du serveur inconnu : {reason}',
   'push.retry': 'Réessayer',
+  'settings.about': 'Appli {app} · Serveur {server}',
+  'settings.unknownVersion': 'version inconnue',
 
   'error.generic': "Quelque chose n'a pas fonctionné. Réessayez.",
   'error.network': 'Le serveur est injoignable. Vérifiez la connexion.',

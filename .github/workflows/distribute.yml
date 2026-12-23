@@ -99,6 +99,7 @@ jobs:
       - name: Build the web app and copy it into the Android project
         env:
           VITE_DEFAULT_SERVER: ${{ vars.DEFAULT_SERVER }}
+          VITE_APP_VERSION: ${{ steps.version.outputs.name }}
         run: npm run android:sync
 
       - uses: gradle/actions/setup-gradle@v6

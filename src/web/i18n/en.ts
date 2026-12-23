@@ -181,6 +181,8 @@ export const en: Record<MessageKey, string> = {
   'push.server.disabled': 'The server is not set up to send notifications.',
   'push.server.failed': 'Server state unknown: {reason}',
   'push.retry': 'Try again',
+  'settings.about': 'App {app} · Server {server}',
+  'settings.unknownVersion': 'unknown version',
 
   'error.generic': 'Something went wrong. Try again.',
   'error.network': 'The server cannot be reached. Check your connection.',
