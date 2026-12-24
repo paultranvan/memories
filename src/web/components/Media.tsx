@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { formatDuration } from '../lib/dates';
 import { mediaUrl, useMediaUrl, useNearViewport } from '../lib/media';
 import { Icon, PlayIcon } from './Icon';
+import { ZoomableImage } from './ZoomableImage';
 
 /** A protected image, fetched when it comes near the viewport. */
 export function AuthedImage({ path, alt = '', className }: { path: string; alt?: string; className?: string }) {
@@ -65,7 +66,7 @@ export function PhotoGrid({ photos }: { photos: MediaDTO[] }) {
   );
 }
 
-/** Full-width photos with a full-screen view on tap. */
+/** Full-width photos with a full-screen view on tap, where they can be zoomed. */
 export function PhotoList({ photos }: { photos: MediaDTO[] }) {
   const { t } = useI18n();
   const [open, setOpen] = useState<MediaDTO | null>(null);
@@ -96,9 +97,14 @@ export function PhotoList({ photos }: { photos: MediaDTO[] }) {
         ))}
       </div>
       {open && (
-        <div className="lightbox" role="dialog" aria-modal="true" onClick={() => setOpen(null)}>
-          <AuthedImage path={`/media/${open.id}/preview`} />
-          <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')}>
+        <div className="lightbox" role="dialog" aria-modal="true">
+          <ZoomableImage
+            key={open.id}
+            path={`/media/${open.id}/preview`}
+            natural={open.width && open.height ? { width: open.width, height: open.height } : null}
+            onDismiss={() => setOpen(null)}
+          />
+          <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')} onClick={() => setOpen(null)}>
             <Icon name="close" />
           </button>
         </div>

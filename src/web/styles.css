@@ -943,10 +943,35 @@ input[type='checkbox'] {
   place-items: center;
   background: rgb(0 0 0 / 94%);
   cursor: zoom-out;
+  overscroll-behavior: contain;
 }
 
 .lightbox .authed-image {
   background: none;
+}
+
+/* The page behind must neither scroll nor zoom: gestures are handled in script. */
+.zoomable {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.zoomable.is-zoomed {
+  cursor: grab;
+}
+
+.zoomable.is-zoomed:active {
+  cursor: grabbing;
+}
+
+.zoomable-content {
+  width: 100%;
+  height: 100%;
+  will-change: transform;
 }
 
 .lightbox img {

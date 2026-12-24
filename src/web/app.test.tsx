@@ -605,6 +605,81 @@ describe('the app, from first launch to a shared memory', () => {
 });
 
 describe('push notifications', () => {
+  it('zooms a photo in the full-screen view, closes on a tap only at the fitted size, and opens again at 1x', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const memory = (await (
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+        token: alex.token,
+        body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+      })
+    ).json()) as { id: string };
+    // Stored as the upload route does (jsdom's FormData does not reach the in-process server).
+    const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#48a' } }).png().toBuffer();
+    const { storePhoto } = await import('../server/media-store');
+    const { insertMedia } = await import('../server/routes/media');
+    const base = { memory_id: memory.id, source: 'upload' as const, immich_asset_id: null, immich_base_url: null, taken_at: null };
+    for (const [position, id] of ['p1', 'p2'].entries()) {
+      const stored = await storePhoto(t.ctx.mediaDir, id, png);
+      insertMedia(t.ctx, { ...base, id, kind: 'photo', ...stored, duration_ms: null, position }, alex.user.id);
+    }
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, { createObjectURL: () => 'blob:fetched', revokeObjectURL: () => {} });
+    onTestFinished(() => {
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    });
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/m/${memory.id}`;
+    await start();
+    await waitFor(() => expect(document.querySelectorAll('.photo-open')).toHaveLength(2));
+    const dialog = () => document.querySelector('.lightbox');
+    const area = () => document.querySelector<HTMLElement>('.zoomable')!;
+    const scale = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>('.zoomable-content')!.style.transform)![1]);
+    const open = async (i: number) => {
+      fireEvent.click(document.querySelectorAll('.photo-open')[i]!);
+      await waitFor(() => expect(dialog()).not.toBeNull());
+      // The image is still the protected blob of the preview.
+      await waitFor(() => expect(dialog()!.querySelector('img[src="blob:fetched"]')).not.toBeNull());
+    };
+
+    // The view opens fitted; a double click zooms in, a second one returns to the fitted size.
+    await open(0);
+    expect(scale()).toBe(1);
+    fireEvent.doubleClick(area(), { clientX: 10, clientY: 10 });
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.doubleClick(area(), { clientX: 10, clientY: 10 });
+    expect(scale()).toBe(1);
+
+    // The wheel zooms too, never past the bounds.
+    fireEvent.wheel(area(), { deltaY: -100000, clientX: 5, clientY: 5 });
+    expect(scale()).toBe(5);
+    fireEvent.wheel(area(), { deltaY: 100000, ctrlKey: true });
+    expect(scale()).toBe(1);
+
+    // Zoomed, a tap on the overlay does not close the view; Escape does.
+    fireEvent.doubleClick(area());
+    fireEvent.click(area());
+    await new Promise((r) => setTimeout(r, 400));
+    expect(dialog()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(dialog()).toBeNull());
+
+    // Opened again, it starts fitted; the close button closes it even zoomed.
+    await open(0);
+    expect(scale()).toBe(1);
+    fireEvent.doubleClick(area());
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    await waitFor(() => expect(dialog()).toBeNull());
+
+    // Another photo starts fitted too, and at that size a tap on the overlay closes it.
+    await open(1);
+    expect(scale()).toBe(1);
+    fireEvent.click(area());
+    await waitFor(() => expect(dialog()).toBeNull());
+  });
+
   it('registers nothing outside the Android app', async () => {
     const alex = await t.register('alex');
     const requested: string[] = [];
