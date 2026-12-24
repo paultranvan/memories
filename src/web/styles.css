@@ -167,6 +167,11 @@ textarea {
   background: var(--surface-2);
 }
 
+.icon-button.is-active {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
 .icon-button:disabled {
   cursor: default;
 }
@@ -277,7 +282,7 @@ textarea {
   flex: 1;
 }
 
-input:not([type='file']),
+input:not([type='file']):not([type='checkbox']),
 select,
 textarea {
   width: 100%;
@@ -299,11 +304,27 @@ textarea.is-quote {
   font: italic 1.2rem/1.45 var(--serif);
 }
 
-input:focus-visible,
+input:not([type='checkbox']):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   border-color: var(--accent);
   outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
 }
 
 .note {

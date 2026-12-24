@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { AudioPlayer, PhotoList, VideoPlayer } from '../components/Media';
 import { KindBadge } from '../components/MemoryCard';
 import { ErrorNote, Page, Spinner } from '../components/Page';
+import { SharePanel } from '../components/SharePanel';
 import { errorMessage, useI18n } from '../i18n';
 import { formatLongDate } from '../lib/dates';
 import { invalidateTimeline } from './Timeline';
@@ -18,6 +19,7 @@ export function MemoryDetail() {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     api.memory(id).then(setMemory, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));
@@ -47,6 +49,15 @@ export function MemoryDetail() {
       actions={
         memory && (
           <>
+            <button
+              type="button"
+              className={`icon-button${sharing ? ' is-active' : ''}`}
+              aria-label={t('share.button')}
+              aria-expanded={sharing}
+              onClick={() => setSharing((v) => !v)}
+            >
+              <Icon name="share" />
+            </button>
             <button type="button" className="icon-button" aria-label={t('common.delete')} onClick={() => setConfirming(true)}>
               <Icon name="trash" />
             </button>
@@ -74,6 +85,7 @@ export function MemoryDetail() {
               </div>
             </div>
           )}
+          {sharing && <SharePanel memoryId={memory.id} title={memory.title} />}
           <p className="detail-date">{formatLongDate(memory.occurredOn, locale)}</p>
           <KindBadge kind={memory.kind} />
           {memory.title && <h2 className="detail-title">{memory.title}</h2>}

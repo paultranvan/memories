@@ -15,6 +15,8 @@ import type {
   NotebookDetail,
   NotebookSummary,
   OnThisDayItem,
+  PublicShare,
+  PublicShareInput,
   PushTokenInput,
   PushTokenRemoval,
   PushTokenStatus,
@@ -167,6 +169,10 @@ export const api = {
   memory: (id: string) => json<MemoryDTO>('GET', `/memories/${id}`),
   updateMemory: (id: string, input: MemoryInput) => json<MemoryDTO>('PUT', `/memories/${id}`, input),
   deleteMemory: (id: string) => json<void>('DELETE', `/memories/${id}`),
+  memoryShare: (id: string) => json<PublicShare | null>('GET', `/memories/${id}/share`),
+  shareMemory: (id: string, expiresInDays: number | null) =>
+    json<PublicShare>('PUT', `/memories/${id}/share`, { expiresInDays } satisfies PublicShareInput),
+  unshareMemory: (id: string) => json<void>('DELETE', `/memories/${id}/share`),
   onThisDay: (date: string) => json<OnThisDayItem[]>('GET', `/on-this-day?date=${date}`),
 
   uploadMedia: (memoryId: string, file: Blob, kind: 'photo' | 'audio', durationMs?: number) => {

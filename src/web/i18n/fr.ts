@@ -119,6 +119,27 @@ export const fr = {
   'memory.deleteConfirm': 'Supprimer ce souvenir pour tous les membres du carnet ?',
   'memory.writtenBy': 'Noté par {name}',
 
+  'share.button': 'Partager publiquement',
+  'share.explain':
+    "Toute personne qui a le lien voit ce souvenir, avec ses photos, vidéos et sons, sans avoir de compte. Les messageries en affichent un aperçu (titre, début du texte, première photo) qui reste dans les conversations même après l'arrêt du partage.",
+  'share.temporary': 'Lien temporaire',
+  'share.duration': 'Durée de validité',
+  'share.days.1': '1 jour',
+  'share.days.7': '1 semaine',
+  'share.days.30': '1 mois',
+  'share.create': 'Créer le lien public',
+  'share.link': 'Lien public',
+  'share.validUntil': "Valable jusqu'au {date}.",
+  'share.noEnd': "Sans date de fin : valable jusqu'à l'arrêt du partage.",
+  'share.share': 'Partager le lien',
+  'share.copied': 'Lien copié',
+  'share.stop': 'Arrêter le partage',
+
+  'publicPage.validUntil': "Lien valable jusqu'au {date}",
+  'publicPage.sharedFrom': 'Partagé depuis Memories',
+  'publicPage.invalid': "Ce lien n'est plus valable",
+  'publicPage.invalidHint': 'Le partage a été arrêté ou le lien a expiré.',
+
   'media.openInImmich': 'Ouvrir dans Immich',
 
   'audio.record': 'Enregistrer',

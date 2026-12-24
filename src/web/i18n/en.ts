@@ -119,6 +119,27 @@ export const en: Record<MessageKey, string> = {
   'memory.deleteConfirm': 'Delete this memory for every member of the notebook?',
   'memory.writtenBy': 'Written by {name}',
 
+  'share.button': 'Share publicly',
+  'share.explain':
+    'Anyone with the link sees this memory, with its photos, videos and sounds, without an account. Messaging apps show a preview of it (title, start of the text, first photo) that stays in conversations even after sharing stops.',
+  'share.temporary': 'Temporary link',
+  'share.duration': 'Valid for',
+  'share.days.1': '1 day',
+  'share.days.7': '1 week',
+  'share.days.30': '1 month',
+  'share.create': 'Create the public link',
+  'share.link': 'Public link',
+  'share.validUntil': 'Valid until {date}.',
+  'share.noEnd': 'No end date: valid until sharing is stopped.',
+  'share.share': 'Share the link',
+  'share.copied': 'Link copied',
+  'share.stop': 'Stop sharing',
+
+  'publicPage.validUntil': 'Link valid until {date}',
+  'publicPage.sharedFrom': 'Shared from Memories',
+  'publicPage.invalid': 'This link is no longer valid',
+  'publicPage.invalidHint': 'Sharing was stopped or the link has expired.',
+
   'media.openInImmich': 'Open in Immich',
 
   'audio.record': 'Record',

@@ -16,6 +16,7 @@ export default defineConfig({
   build: { outDir: 'dist/web', emptyOutDir: true },
   server: {
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:3000' },
+    // A key starting with ^ is a regular expression: a plain '/s' would also catch '/src'.
+    proxy: { '/api': 'http://127.0.0.1:3000', '^/s/': 'http://127.0.0.1:3000' },
   },
 });

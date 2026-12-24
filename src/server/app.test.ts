@@ -5,7 +5,7 @@ import { crc32 } from 'node:zlib';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
-import type { InviteCreated, MediaDTO, MemoryDTO, MemoryPage, NotebookDetail, NotebookSummary, OnThisDayItem } from '../shared/api';
+import type { InviteCreated, MediaDTO, MemoryDTO, MemoryPage, NotebookDetail, NotebookSummary, OnThisDayItem, PublicShare } from '../shared/api';
 import { addressKey } from './client-address';
 import { loginLimits, RateLimiter } from './login-limiter';
 import { loadEnv } from './env';
@@ -142,6 +142,15 @@ describe('environment', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/APP_SECRET_KEY/);
     expect(loadEnv({ APP_SECRET_KEY: 'ab'.repeat(32) }).nodeEnv).toBe('production');
     expect(loadEnv({ NODE_ENV: 'development' }).secretKey).toHaveLength(32);
+  });
+
+  it('accepts an origin only as PUBLIC_URL', () => {
+    const env = (PUBLIC_URL: string) => loadEnv({ NODE_ENV: 'test', PUBLIC_URL });
+    expect(env('https://memories.example.org/').publicUrl).toBe('https://memories.example.org');
+    expect(env('').publicUrl).toBeNull();
+    for (const bad of ['memories.example.org', 'https://memories.example.org/app', 'ftp://example.org', 'https://example.org/?a=1']) {
+      expect(() => env(bad)).toThrow(/PUBLIC_URL/);
+    }
   });
 });
 
@@ -722,5 +731,222 @@ describe('videos', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('public links', () => {
+  const photo = async () =>
+    new File(
+      [new Uint8Array(await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#6a9' } }).jpeg().toBuffer())],
+      'photo.jpg',
+      { type: 'image/jpeg' },
+    );
+
+  async function share(token: string, memoryId: string, expiresInDays: number | null = 7): Promise<PublicShare> {
+    const res = await t.call('PUT', `/api/memories/${memoryId}/share`, { token, body: { expiresInDays } });
+    expect(res.status).toBe(201);
+    return (await res.json()) as PublicShare;
+  }
+
+  const open = (url: string, headers: Record<string, string> = {}) => t.app.request(url, { headers });
+
+  it('opens a shared memory without a session, with its preview tags, photo and preview image', async () => {
+    const alex = await t.register('alex');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, {
+      kind: 'first_time',
+      title: 'Premiers <pas> & "rires"',
+      body: 'Dans le salon,\nvers la table basse.',
+      occurredOn: '2026-05-02',
+      tags: ['secret-tag'],
+    });
+    const media = (await (await upload(alex.token, m.id, await photo(), { kind: 'photo' })).json()) as MediaDTO;
+    const link = await share(alex.token, m.id);
+    expect(link.expiresAt! - link.createdAt).toBe(7 * 24 * 3600 * 1000);
+
+    const res = await open(`/s/${link.token}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toMatch(/^text\/html/);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    );
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    const html = await res.text();
+    expect(html).toContain('<html lang="fr">');
+    expect(html).toContain('<title>Premiers &lt;pas&gt; &amp; &quot;rires&quot;</title>');
+    expect(html).toContain('<meta property="og:title" content="Premiers &lt;pas&gt; &amp; &quot;rires&quot;">');
+    expect(html).toContain('<meta property="og:description" content="samedi 2 mai 2026 · Dans le salon, vers la table basse.">');
+    expect(html).toContain(`<meta property="og:image" content="http://localhost/s/${link.token}/preview.jpg">`);
+    expect(html).toContain(`<meta property="og:url" content="http://localhost/s/${link.token}">`);
+    expect(html).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+    expect(html).toContain('Dans le salon,\nvers la table basse.');
+    expect(html).toContain('Première fois');
+    expect(html).toContain('Partagé depuis Memories');
+    expect(html).toContain('Lien valable jusqu');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<pas>');
+    // Neither the author, the notebook nor the tags are shown.
+    expect(html).not.toContain('alex');
+    expect(html).not.toContain('Lou');
+    expect(html).not.toContain('secret-tag');
+
+    const file = await open(`/s/${link.token}/media/${media.id}/preview`);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-type')).toBe('image/webp');
+    expect(file.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(html).toContain(`/s/${link.token}/media/${media.id}/preview`);
+
+    const og = await open(`/s/${link.token}/preview.jpg`);
+    expect(og.status).toBe(200);
+    expect(og.headers.get('content-type')).toBe('image/jpeg');
+    const meta = await sharp(Buffer.from(await og.arrayBuffer())).metadata();
+    expect(meta.format).toBe('jpeg');
+    expect(Math.max(meta.width!, meta.height!)).toBeLessThanOrEqual(1200);
+
+    const english = await (await open(`/s/${link.token}`, { 'accept-language': 'en-GB,en;q=0.9,fr;q=0.5' })).text();
+    expect(english).toContain('<html lang="en">');
+    expect(english).toContain('Saturday, May 2, 2026');
+    expect(english).toContain('First time');
+    expect(english).toContain('Shared from Memories');
+    expect(english).toContain('<meta property="og:locale" content="en_US">');
+  });
+
+  it('uses PUBLIC_URL for absolute addresses, and the quote as title of an untitled quote', async () => {
+    t.close();
+    t = createTestApp({ publicUrl: 'https://memories.example.org' });
+    const alex = await t.register('alex');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, { kind: 'quote', body: 'La lune, elle nous suit !' });
+    await upload(alex.token, m.id, await photo(), { kind: 'photo' });
+    const link = await share(alex.token, m.id, null);
+    expect(link.expiresAt).toBeNull();
+
+    const html = await (await open(`/s/${link.token}`)).text();
+    expect(html).toContain(`<meta property="og:image" content="https://memories.example.org/s/${link.token}/preview.jpg">`);
+    expect(html).toContain('<title>La lune, elle nous suit !</title>');
+    expect(html).toContain('class="quote"');
+    expect(html).not.toContain('Lien valable jusqu');
+  });
+
+  it('reads the public address from a local proxy only', async () => {
+    const { requestOrigin } = await import('./client-address');
+    const { Hono } = await import('hono');
+    const app = new Hono();
+    app.get('/', (c) => c.text(requestOrigin(c, null)));
+    const headers = { 'x-forwarded-host': 'evil.test, memories.example.org', 'x-forwarded-proto': 'https' };
+    // In process there is no peer address: the request's own origin is used.
+    expect(await (await app.request('http://127.0.0.1:3000/', { headers })).text()).toBe('http://127.0.0.1:3000');
+    const viaProxy = await app.request('http://127.0.0.1:3000/', { headers }, { incoming: { socket: { remoteAddress: '127.0.0.1' } } });
+    expect(await viaProxy.text()).toBe('https://memories.example.org');
+    const direct = await app.request('http://127.0.0.1:3000/', { headers }, { incoming: { socket: { remoteAddress: '203.0.113.9' } } });
+    expect(await direct.text()).toBe('http://127.0.0.1:3000');
+  });
+
+  it('stops working once expired, stopped, replaced or deleted, and opens nothing else', async () => {
+    const alex = await t.register('alex');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, { title: 'Un' });
+    const other = await memory(alex.token, nb.id, { title: 'Deux' });
+    const otherMedia = (await (await upload(alex.token, other.id, await photo(), { kind: 'photo' })).json()) as MediaDTO;
+
+    const first = await share(alex.token, m.id);
+    expect((await open(`/s/${first.token}`)).status).toBe(200);
+    // A token cannot open another memory's media.
+    expect((await open(`/s/${first.token}/media/${otherMedia.id}/preview`)).status).toBe(404);
+    // No photo: no preview image, and a small card.
+    expect((await open(`/s/${first.token}/preview.jpg`)).status).toBe(404);
+    expect(await (await open(`/s/${first.token}`)).text()).toContain('<meta name="twitter:card" content="summary">');
+
+    const current = (await (await t.call('GET', `/api/memories/${m.id}/share`, { token: alex.token })).json()) as PublicShare;
+    expect(current).toEqual(first);
+
+    // Replaced: the old link stops working.
+    const second = await share(alex.token, m.id, 30);
+    expect(second.token).not.toBe(first.token);
+    const gone = await open(`/s/${first.token}`);
+    expect(gone.status).toBe(404);
+    expect(gone.headers.get('cache-control')).toBe('no-store');
+    const gonePage = await gone.text();
+    expect(gonePage).toContain("Ce lien n&#39;est plus valable");
+    expect(gonePage).not.toContain('<script');
+    expect(await (await open(`/s/${first.token}`, { 'accept-language': 'en' })).text()).toContain('This link is no longer valid');
+    expect((await open(`/s/${second.token}`)).status).toBe(200);
+
+    // Expired.
+    t.ctx.db.prepare('UPDATE memory_shares SET expires_at = ? WHERE memory_id = ?').run(Date.now() - 1, m.id);
+    expect((await open(`/s/${second.token}`)).status).toBe(404);
+    expect(await (await t.call('GET', `/api/memories/${m.id}/share`, { token: alex.token })).json()).toBeNull();
+
+    // Stopped.
+    const third = await share(alex.token, m.id);
+    expect((await t.call('DELETE', `/api/memories/${m.id}/share`, { token: alex.token })).status).toBe(204);
+    expect((await open(`/s/${third.token}`)).status).toBe(404);
+    expect(await (await t.call('GET', `/api/memories/${m.id}/share`, { token: alex.token })).json()).toBeNull();
+
+    // Deleted with the memory.
+    const fourth = await share(alex.token, other.id);
+    expect((await open(`/s/${fourth.token}/media/${otherMedia.id}/preview`)).status).toBe(200);
+    expect((await t.call('DELETE', `/api/memories/${other.id}`, { token: alex.token })).status).toBe(204);
+    expect((await open(`/s/${fourth.token}`)).status).toBe(404);
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memory_shares WHERE memory_id = ?').get(other.id)).toEqual({ n: 0 });
+  });
+
+  it('is for members only, offers fixed durations and never stores the clear token', async () => {
+    const alex = await t.register('alex');
+    const eve = await t.register('eve');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, {});
+
+    expect((await t.call('PUT', `/api/memories/${m.id}/share`, { token: eve.token, body: { expiresInDays: 7 } })).status).toBe(404);
+    expect((await t.call('GET', `/api/memories/${m.id}/share`, { token: eve.token })).status).toBe(404);
+    expect((await t.call('DELETE', `/api/memories/${m.id}/share`, { token: eve.token })).status).toBe(404);
+    expect((await t.call('PUT', `/api/memories/${m.id}/share`, { body: { expiresInDays: 7 } })).status).toBe(401);
+    expect((await t.call('GET', `/api/memories/${m.id}/share`)).status).toBe(401);
+    for (const expiresInDays of [2, 0, 365, '7', undefined]) {
+      expect((await t.call('PUT', `/api/memories/${m.id}/share`, { token: alex.token, body: { expiresInDays } })).status).toBe(400);
+    }
+
+    const link = await share(alex.token, m.id, 1);
+    expect(link.expiresAt! - link.createdAt).toBe(24 * 3600 * 1000);
+    const dump = JSON.stringify(t.ctx.db.prepare('SELECT * FROM memory_shares').all());
+    expect(dump).not.toContain(link.token);
+  });
+
+  it('forgets a link whose token can no longer be decrypted', async () => {
+    const alex = await t.register('alex');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, {});
+    await share(alex.token, m.id);
+    t.ctx.env.secretKey = Buffer.alloc(32, 7);
+    expect(await (await t.call('GET', `/api/memories/${m.id}/share`, { token: alex.token })).json()).toBeNull();
+    expect(t.ctx.db.prepare('SELECT COUNT(*) AS n FROM memory_shares').get()).toEqual({ n: 0 });
+  });
+
+  it('streams a shared video by byte ranges', async () => {
+    const alex = await t.register('alex');
+    const nb = await notebook(alex.token);
+    const m = await memory(alex.token, nb.id, {});
+    const mp4 = Buffer.from([0, 0, 0, 0x10, ...Buffer.from('ftypisom'), 0, 0, 2, 0]);
+    const res = await upload(alex.token, m.id, new File([new Uint8Array(mp4)], 'v.mp4', { type: 'video/mp4' }), { kind: 'video' });
+    expect(res.status).toBe(201);
+    const video = (await res.json()) as MediaDTO;
+    const link = await share(alex.token, m.id);
+    const html = await (await open(`/s/${link.token}`)).text();
+    expect(html).toContain(`<video controls playsinline preload="none" src="/s/${link.token}/media/${video.id}/video"></video>`);
+
+    const part = await open(`/s/${link.token}/media/${video.id}/video`, { range: 'bytes=4-11' });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe(`bytes 4-11/${mp4.length}`);
+    expect(Buffer.from(await part.arrayBuffer()).toString()).toBe('ftypisom');
+    expect((await open(`/s/${link.token}/media/${video.id}/video`, { range: 'bytes=99-' })).status).toBe(416);
+    // The members' route keeps its own headers.
+    const own = await t.call('GET', `/api/media/${video.id}/video`, { token: alex.token });
+    expect(own.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    expect(own.headers.get('vary')).toMatch(/^Authorization\b/);
+    expect(own.headers.get('accept-ranges')).toBeNull();
   });
 });

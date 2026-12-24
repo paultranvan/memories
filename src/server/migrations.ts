@@ -168,4 +168,21 @@ CREATE TABLE push_tokens (
 CREATE INDEX push_tokens_user ON push_tokens(user_id);
 `,
   },
+  {
+    // Public links to one memory, opened without an account. One link per
+    // memory: a new one replaces it. The token is stored twice: as a SHA-256
+    // digest to look it up, and encrypted with APP_SECRET_KEY so that members
+    // can copy the link again; reading the database alone opens nothing.
+    id: '0004_memory_shares',
+    sql: `
+CREATE TABLE memory_shares (
+  memory_id  TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_enc  TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER
+);
+`,
+  },
 ];

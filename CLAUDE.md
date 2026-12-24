@@ -29,7 +29,13 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
     `requireAuth`; everything after it needs a session. Only small bodies are
     accepted before it; the upload route sets its own limit after the checks.
   - `routes/`: `auth`, `notebooks` (members, invitations), `memories`
-    (timeline, search, on-this-day), `media` (uploads, file serving), `immich`.
+    (timeline, search, on-this-day), `media` (uploads, file serving), `immich`,
+    `shares` (public links: the members' API under `/api`, and the public
+    routes mounted at `/s` by `buildApp`, outside `/api`, with no session).
+  - `share-page.ts`: the server-rendered page of a public link
+    (`/s/<token>`), read by messaging apps for its Open Graph preview. No
+    script, every user value escaped, strict CSP; labels come from the
+    client's `i18n/` files.
   - `access.ts`: every access check. A non-member gets 404, never 403.
   - `migrations.ts`: SQL migrations as strings, applied at startup. Never edit
     a shipped migration; add one.
@@ -67,9 +73,10 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
 
 - Errors are `ApiError(status, code)`; the client maps `code` to a message
   `error.<code>` in `i18n/`. A new code needs both translations.
-- Sessions and invitations are stored as SHA-256 digests; passwords with
-  scrypt; Immich API keys encrypted with `APP_SECRET_KEY`. Nothing secret is
-  ever returned by the API.
+- Sessions, invitations and public-link tokens are stored as SHA-256 digests;
+  passwords with scrypt; Immich API keys, and a copy of each public-link token
+  (so members can copy the link again), encrypted with `APP_SECRET_KEY`.
+  Nothing secret is ever returned by the API, except a link's token to members.
 - A memory's date is a calendar date (`YYYY-MM-DD`), never an instant.
 - The full-text index (`memories_fts`) is maintained by the application: call
   `reindexMemory` in the transaction that changes a memory.

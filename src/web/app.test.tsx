@@ -789,3 +789,57 @@ describe('about', () => {
     expect(screen.queryByText(/undefined/)).toBeNull();
   });
 });
+
+describe('public links', () => {
+  it('shares a memory through a temporary link, copies it, stops, and shares it with no end date', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const memory = (await (
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+        token: alex.token,
+        body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+      })
+    ).json()) as { id: string };
+    const stored = () =>
+      t.ctx.db.prepare('SELECT created_at, expires_at FROM memory_shares WHERE memory_id = ?').get(memory.id) as
+        | { created_at: number; expires_at: number | null }
+        | undefined;
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    onTestFinished(() => {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    });
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/m/${memory.id}`;
+    await start();
+    await screen.findByText('Premiers pas');
+    await click('Partager publiquement');
+    const temporary = (await field('Lien temporaire')) as HTMLInputElement;
+    expect(temporary.checked).toBe(true);
+    expect(((await field('Durée de validité')) as HTMLSelectElement).value).toBe('7');
+
+    await click('Créer le lien public');
+    const input = (await field('Lien public')) as HTMLInputElement;
+    const token = /\/s\/([A-Za-z0-9_-]+)$/.exec(input.value)![1]!;
+    expect(input.value).toBe(`${window.location.origin}/s/${token}`);
+    const row = stored()!;
+    expect(row.expires_at! - row.created_at).toBe(7 * 24 * 3600 * 1000);
+    await screen.findByText(/^Valable jusqu'au /);
+    expect((await t.app.request(`/s/${token}`)).status).toBe(200);
+
+    await click('Partager le lien');
+    await screen.findByRole('button', { name: 'Lien copié' });
+    expect(writeText).toHaveBeenCalledWith(input.value);
+
+    await click('Arrêter le partage');
+    await screen.findByRole('button', { name: 'Créer le lien public' });
+    expect((await t.app.request(`/s/${token}`)).status).toBe(404);
+
+    fireEvent.click(await field('Lien temporaire'));
+    expect(screen.queryByLabelText('Durée de validité')).toBeNull();
+    await click('Créer le lien public');
+    await screen.findByText("Sans date de fin : valable jusqu'à l'arrêt du partage.");
+    expect(stored()!.expires_at).toBeNull();
+  });
+});
