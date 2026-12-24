@@ -20,6 +20,11 @@ milestones. Text, photos and voice recordings, in notebooks that several people
   saved from WhatsApp or Telegram. In the Android app, a voice note can also be
   shared from another app (Share → Memories): pick a notebook and the memory
   form opens with the audio attached.
+- **Public links**: a member can open one memory to people without an
+  account. The link is temporary by default (1 week; 1 day or 1 month on
+  request), or has no end date until sharing stops. Pasted into a messaging
+  app, it shows a preview (title, start of the text, first photo), rendered by
+  the server at `/s/<token>`. Sharing again replaces the link.
 - **"On this day"** brings back the memories of the same day in earlier years.
 - French and English interface.
 
@@ -92,6 +97,15 @@ machine or on a private address, and add the client to `X-Forwarded-For` (Apache
 and nginx `proxy_add_x_forwarded_for` do): login attempts are counted per
 client address, and without it every visitor counts as one.
 
+Public links to memories live outside `/api`, at `/s/<token>`: the proxy must
+pass `/s/` through to the server as it does `/api/`. Their page gives
+messaging apps absolute addresses (`og:url`, `og:image` for the preview
+image): set `PUBLIC_URL` to the origin users reach, or let the proxy send
+`X-Forwarded-Host` (and `X-Forwarded-Proto`, https by default), believed only
+from a local proxy as above; otherwise the request's own host is used. The
+token is part of the path, so it appears in the proxy's access logs: keep them
+private, or leave `/s/` out of them.
+
 Decoding a photo takes memory in proportion to its pixels: images above
 60 megapixels (30 for anything but JPEG) are refused and one is decoded at a
 time, which still peaks at 300 to 400 MB for the worst files. Give the service
@@ -106,8 +120,11 @@ node dist/server/index.js   # reads the environment, or .env through `npm start`
 ```
 
 What must be kept between releases is `DATA_DIR` and `APP_SECRET_KEY`. The key
-only encrypts the stored Immich API keys: if it is lost, users connect Immich
-again and nothing else is affected.
+encrypts the stored Immich API keys and the tokens of public links (so that
+members can copy a link again): if it is lost, users connect Immich again,
+current public links can no longer be shown and are dropped when a member
+opens their panel (until then they keep working), and nothing else is
+affected.
 
 Create the first account as soon as the server is reachable: it is the only one
 that needs no invitation. Setting `FIRST_ACCOUNT_EMAIL` reserves it for your

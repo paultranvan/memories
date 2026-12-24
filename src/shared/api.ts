@@ -187,3 +187,20 @@ export interface MemoryAddedPushData {
   memoryId: string;
   notebookId: string;
 }
+
+/** Durations, in days, a public link to a memory can be valid for. */
+export const SHARE_DURATIONS_DAYS = [1, 7, 30] as const;
+export const DEFAULT_SHARE_DAYS = 7;
+
+/** Body of `PUT /api/memories/:id/share`: null makes a link with no end date. */
+export interface PublicShareInput {
+  expiresInDays: number | null;
+}
+
+/** The public link of a memory, opened at `<server>/s/<token>` without an account. */
+export interface PublicShare {
+  token: string;
+  createdAt: number;
+  /** null: valid until sharing is stopped. */
+  expiresAt: number | null;
+}

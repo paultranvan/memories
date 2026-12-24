@@ -18,6 +18,7 @@ import { isUpload, mediaRoutes } from './routes/media';
 import { memoryRoutes } from './routes/memories';
 import { notebookRoutes, publicInviteRoutes } from './routes/notebooks';
 import { pushRoutes } from './routes/push';
+import { publicShareRoutes, shareRoutes } from './routes/shares';
 
 export const VERSION = '0.1.0';
 
@@ -93,6 +94,7 @@ export function buildApi(ctx: AppContext): Hono<HonoEnv> {
   api.route('/', mediaRoutes(ctx));
   api.route('/', immichRoutes(ctx));
   api.route('/', pushRoutes(ctx));
+  api.route('/', shareRoutes(ctx));
 
   return api;
 }
@@ -101,6 +103,8 @@ export function buildApp(ctx: AppContext): Hono {
   const app = new Hono();
   app.get('/healthz', (c) => c.text('ok'));
   app.route('/api', buildApi(ctx) as unknown as Hono);
+  // Public links to one memory: server-rendered pages, opened without a session.
+  app.route('/s', publicShareRoutes(ctx));
 
   app.notFound((c) =>
     c.req.path.startsWith('/api/') ? c.json({ error: 'not_found' } satisfies ApiErrorBody, 404) : c.text('Not found', 404),

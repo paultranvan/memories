@@ -25,6 +25,18 @@ const schema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(50),
   IMMICH_ALLOW_PRIVATE_HOSTS: bool,
   FCM_SERVICE_ACCOUNT_FILE: z.string().min(1).optional(),
+  PUBLIC_URL: z
+    .string()
+    .refine((v) => {
+      try {
+        const u = new URL(v);
+        return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin === v.replace(/\/$/, '');
+      } catch {
+        return false;
+      }
+    }, 'must be an origin, such as https://memories.example.org')
+    .transform((v) => new URL(v).origin)
+    .optional(),
 });
 
 export interface Env {
@@ -41,6 +53,8 @@ export interface Env {
   immichAllowPrivateHosts: boolean;
   /** Firebase service-account JSON used to send push notifications; null: push is off. */
   fcmServiceAccountFile: string | null;
+  /** Origin the server is reached at from outside, for absolute links; null: taken from each request. */
+  publicUrl: string | null;
 }
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -69,5 +83,6 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     maxUploadBytes: e.MAX_UPLOAD_MB * 1024 * 1024,
     immichAllowPrivateHosts: e.IMMICH_ALLOW_PRIVATE_HOSTS,
     fcmServiceAccountFile: e.FCM_SERVICE_ACCOUNT_FILE ?? null,
+    publicUrl: e.PUBLIC_URL ?? null,
   };
 }

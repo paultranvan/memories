@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { MediaDTO } from '../../shared/api';
 import { requireMedia, requireMemory, type MediaRow } from '../access';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
-import { mediaDirOf, removeMediaFiles, storeAudio, storePhoto, storeVideo, variantFile, VARIANTS } from '../media-store';
+import { mediaDirOf, removeMediaFiles, storeAudio, storePhoto, storeVideo, variantFile, VARIANTS, type Variant } from '../media-store';
 import { toMediaDTO } from '../memories';
 import { Semaphore } from '../semaphore';
 import { parse } from '../validate';
@@ -60,6 +60,58 @@ export function insertMedia(ctx: AppContext, input: NewMediaRow, userId: string)
     ctx.db.prepare('UPDATE memories SET updated_at = ? WHERE id = ?').run(Date.now(), row.memory_id);
   })();
   return toMediaDTO(row);
+}
+
+/**
+ * Streams one file of a media item, or 404 when that variant does not exist.
+ * `headers` adds the caching rules of the caller. With `range` (the request's
+ * `Range` header, possibly null), a single byte range is honoured, as players
+ * that stream a video straight from its address need.
+ */
+export async function mediaFileResponse(
+  ctx: AppContext,
+  media: MediaRow,
+  variant: Variant,
+  opts: { headers: Record<string, string>; range?: string | null },
+): Promise<Response> {
+  const target = variantFile(media, variant);
+  if (!target) throw new ApiError(404, 'not_found');
+  const file = path.join(mediaDirOf(ctx.mediaDir, media.id), target.file);
+  const info = await stat(file).catch(() => null);
+  if (!info) throw new ApiError(404, 'not_found');
+  const headers: Record<string, string> = {
+    'content-type': target.mime,
+    ...opts.headers,
+    // An uploaded file is only ever shown as an image or played as audio or video.
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox",
+    'content-disposition': 'inline',
+  };
+  let start = 0;
+  let end = info.size - 1;
+  let status = 200;
+  if (opts.range !== undefined) {
+    headers['accept-ranges'] = 'bytes';
+    if (opts.range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(opts.range.trim());
+      if (m && (m[1] || m[2])) {
+        if (m[1]) {
+          start = Number(m[1]);
+          if (m[2]) end = Math.min(Number(m[2]), info.size - 1);
+        } else {
+          start = Math.max(0, info.size - Number(m[2]));
+        }
+        if (start > end || start >= info.size) {
+          return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${info.size}` } });
+        }
+        status = 206;
+        headers['content-range'] = `bytes ${start}-${end}/${info.size}`;
+      }
+    }
+  }
+  headers['content-length'] = String(info.size === 0 ? 0 : end - start + 1);
+  const stream = info.size === 0 ? null : (Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream);
+  return new Response(stream, { status, headers });
 }
 
 export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
@@ -156,23 +208,12 @@ export function mediaRoutes(ctx: AppContext): Hono<HonoEnv> {
   app.get('/media/:id/:variant', async (c) => {
     const variant = parse(z.enum(VARIANTS), c.req.param('variant'));
     const media = requireMedia(ctx, c.req.param('id'), c.get('user').id);
-    const target = variantFile(media, variant);
-    if (!target) throw new ApiError(404, 'not_found');
-    const file = path.join(mediaDirOf(ctx.mediaDir, media.id), target.file);
-    const info = await stat(file).catch(() => null);
-    if (!info) throw new ApiError(404, 'not_found');
-    return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, {
+    return mediaFileResponse(ctx, media, variant, {
       headers: {
-        'content-type': target.mime,
-        'content-length': String(info.size),
         // Files never change once written; only members can fetch them, and a
         // browser must not hand a cached copy to another session.
         'cache-control': 'private, max-age=31536000, immutable',
         vary: 'Authorization',
-        // An uploaded file is only ever shown as an image or played as audio or video.
-        'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; sandbox",
-        'content-disposition': 'inline',
       },
     });
   });
