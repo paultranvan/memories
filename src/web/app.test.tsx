@@ -1159,3 +1159,52 @@ describe('public links', () => {
     expect(stored()!.expires_at).toBeNull();
   });
 });
+
+describe('notebook themes', () => {
+  it('lets a member dress the notebook, in its look and its words, for every page of it only', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    for (const body of [
+      { kind: 'milestone', title: 'Naissance', occurredOn: '2025-12-12' },
+      { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-12-21' },
+    ]) {
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, { token: alex.token, body });
+    }
+    // Signing up with the invitation joins the notebook as a member.
+    const invite = (await (await t.call('POST', `/api/notebooks/${nb.id}/invites`, { token: alex.token })).json()) as { token: string };
+    const sam = await t.register('sam', invite.token);
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+
+    // A member who does not own the notebook chooses its theme; the page takes it at once.
+    localStorage.setItem('memories.token', sam.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    const arcade = await screen.findByRole('radio', { name: 'Succès débloqué' });
+    expect(screen.getByRole('radio', { name: 'Papier' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(arcade);
+    expect(root.dataset.theme).toBe('arcade');
+    await waitFor(() => expect(t.ctx.db.prepare('SELECT theme FROM notebooks').get()).toEqual({ theme: 'arcade' }));
+    expect(arcade.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Journal de bord' }));
+    await waitFor(() => expect(t.ctx.db.prepare('SELECT theme FROM notebooks').get()).toEqual({ theme: 'mission' }));
+
+    // The timeline speaks the theme's words: days counted from the first memory, its own kinds.
+    await click('Retour');
+    await screen.findByText('Premiers pas');
+    expect(root.dataset.theme).toBe('mission');
+    screen.getByText('J+374');
+    screen.getByText('J+0');
+    screen.getAllByText('Op. alex');
+    screen.getByText('Journal · décembre 2026');
+    screen.getByRole('button', { name: /Objectifs/ });
+
+    // Outside the notebook, the app is back to paper.
+    await click('Retour');
+    await screen.findByRole('link', { name: /Lou/ });
+    expect(root.dataset.theme).toBeUndefined();
+  });
+});

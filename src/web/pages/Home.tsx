@@ -9,6 +9,7 @@ import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
 import { today } from '../lib/dates';
 import { sharedFiles } from '../lib/share-target';
+import { rememberNotebooks } from '../lib/theme';
 
 /** Extracts the token from a pasted invitation link (or a bare token). */
 export function inviteTokenFrom(input: string): string | null {
@@ -33,7 +34,10 @@ export function Home() {
 
   useEffect(() => {
     if (shared) return;
-    api.notebooks().then(setNotebooks, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));
+    api.notebooks().then((list) => {
+      rememberNotebooks(list);
+      setNotebooks(list);
+    }, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));
     api.onThisDay(today()).then(setRecalls, () => setRecalls([]));
   }, [t, shared]);
 

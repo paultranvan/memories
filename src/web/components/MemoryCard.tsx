@@ -2,11 +2,12 @@ import { Link } from 'react-router';
 import type { MemoryDTO, MemoryKind } from '../../shared/api';
 import { useI18n } from '../i18n';
 import { formatWeekday } from '../lib/dates';
+import { missionDay, useActiveTheme, useThemeText } from '../lib/theme';
 import { Icon } from './Icon';
 import { AudioPlayer, PhotoGrid } from './Media';
 
 export function KindBadge({ kind }: { kind: MemoryKind }) {
-  const { t } = useI18n();
+  const t = useThemeText();
   return (
     <span className={`kind-badge kind-${kind}`}>
       <Icon name={kind} size={14} /> {t(`kind.${kind}`)}
@@ -17,10 +18,16 @@ export function KindBadge({ kind }: { kind: MemoryKind }) {
 /** A memory in a timeline. `showDate` adds the day in the margin. */
 export function MemoryCard({ memory, caption }: { memory: MemoryDTO; caption?: string }) {
   const { locale } = useI18n();
+  const t = useThemeText();
+  const { theme, startedOn } = useActiveTheme();
   // Videos are tiles of the grid, among the photos.
   const photos = memory.media.filter((m) => m.kind === 'photo' || m.kind === 'video');
   const audio = memory.media.filter((m) => m.kind === 'audio');
-  const day = Number(memory.occurredOn.slice(8));
+  // The mission theme counts days from the notebook's first memory.
+  const day =
+    theme === 'mission' && startedOn
+      ? t('timeline.dayCount', { n: missionDay(startedOn, memory.occurredOn) })
+      : Number(memory.occurredOn.slice(8));
   return (
     <article className={`memory kind-${memory.kind}`}>
       <div className="memory-day" aria-hidden="true">
@@ -44,7 +51,7 @@ export function MemoryCard({ memory, caption }: { memory: MemoryDTO; caption?: s
               {tag}
             </span>
           ))}
-          <span className="memory-author">{memory.author.displayName}</span>
+          <span className="memory-author">{t('memory.author', { name: memory.author.displayName })}</span>
         </div>
       </Link>
     </article>

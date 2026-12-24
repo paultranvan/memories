@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import type { InviteCreated, NotebookDetail } from '../../shared/api';
+import { NOTEBOOK_THEMES, type InviteCreated, type NotebookDetail, type NotebookTheme } from '../../shared/api';
 import { api, ApiError, publicOrigin } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../components/Icon';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
+import { loadThemeFonts, useNotebookTheme } from '../lib/theme';
 import { invalidateTimeline } from './Timeline';
 
 export function NotebookSettings() {
@@ -21,6 +22,13 @@ export function NotebookSettings() {
   const [confirming, setConfirming] = useState<'none' | 'leave' | 'delete'>('none');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useNotebookTheme(id, notebook);
+
+  // Every tile shows its theme's own lettering.
+  useEffect(() => {
+    for (const theme of NOTEBOOK_THEMES) loadThemeFonts(theme);
+  }, []);
 
   const fail = (err: unknown) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
 
@@ -46,6 +54,21 @@ export function NotebookSettings() {
       fail(err);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Applied at once, then saved: the page around shows the new look meanwhile.
+  async function chooseTheme(theme: NotebookTheme) {
+    if (!notebook || theme === notebook.theme) return;
+    const before = notebook;
+    setNotebook({ ...notebook, theme });
+    setError(null);
+    try {
+      setNotebook(await api.setNotebookTheme(id, theme));
+      invalidateTimeline();
+    } catch (err) {
+      setNotebook(before);
+      fail(err);
     }
   }
 
@@ -125,6 +148,37 @@ export function NotebookSettings() {
               </form>
             </section>
           )}
+
+          <section className="section">
+            <h2 className="section-title">{t('theme.title')}</h2>
+            <div className="theme-picker" role="radiogroup" aria-label={t('theme.title')}>
+              {NOTEBOOK_THEMES.map((theme) => (
+                <button
+                  key={theme}
+                  type="button"
+                  role="radio"
+                  aria-checked={notebook.theme === theme}
+                  className="theme-tile"
+                  data-theme={theme}
+                  onClick={() => void chooseTheme(theme)}
+                >
+                  <span className="theme-tile-page" aria-hidden="true">
+                    <span className="theme-tile-card">
+                      <span className="theme-tile-sample">Aa</span>
+                      <span className="theme-tile-kinds">
+                        <i className="kind-first_time" />
+                        <i className="kind-quote" />
+                        <i className="kind-milestone" />
+                        <i className="kind-moment" />
+                      </span>
+                    </span>
+                  </span>
+                  <span className="theme-tile-name">{t(`theme.name.${theme}`)}</span>
+                </button>
+              ))}
+            </div>
+            <p className="field-hint">{t('theme.explain')}</p>
+          </section>
 
           <section className="section">
             <h2 className="section-title">{t('notebook.members')}</h2>

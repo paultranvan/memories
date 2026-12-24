@@ -6,6 +6,13 @@ export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export const LOCALES = ['fr', 'en'] as const;
 export type Locale = (typeof LOCALES)[number];
 
+/**
+ * Look of a notebook, shared by its members. `paper` is the default; the others
+ * are light themes that also change some words of the interface.
+ */
+export const NOTEBOOK_THEMES = ['paper', 'polaroid', 'travel', 'arcade', 'comic', 'school', 'mission'] as const;
+export type NotebookTheme = (typeof NOTEBOOK_THEMES)[number];
+
 export type MediaKind = 'photo' | 'audio' | 'video';
 export type MediaSource = 'upload' | 'immich';
 export type MemberRole = 'owner' | 'member';
@@ -47,7 +54,10 @@ export interface NotebookSummary {
   memberCount: number;
   memoryCount: number;
   lastOccurredOn: string | null;
+  /** Date of the oldest memory: the mission theme counts days from it. */
+  firstOccurredOn: string | null;
   coverMediaId: string | null;
+  theme: NotebookTheme;
 }
 
 export interface MemberDTO {

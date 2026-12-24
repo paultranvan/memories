@@ -9,6 +9,7 @@ import { ErrorNote, Page, Spinner } from '../components/Page';
 import { SharePanel } from '../components/SharePanel';
 import { errorMessage, useI18n } from '../i18n';
 import { formatLongDate } from '../lib/dates';
+import { useNotebookTheme } from '../lib/theme';
 import { invalidateTimeline } from './Timeline';
 
 export function MemoryDetail() {
@@ -20,6 +21,7 @@ export function MemoryDetail() {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
+  useNotebookTheme(memory?.notebookId);
 
   useEffect(() => {
     api.memory(id).then(setMemory, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));

@@ -7,6 +7,7 @@ import { MemoryCard } from '../components/MemoryCard';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
 import { formatMonth } from '../lib/dates';
+import { useNotebookTheme, useThemeText } from '../lib/theme';
 
 interface Filters {
   kind: MemoryKind | '';
@@ -34,6 +35,7 @@ const NO_FILTERS: Filters = { kind: '', tag: '', q: '' };
 export function Timeline() {
   const { id = '' } = useParams();
   const { t, locale } = useI18n();
+  const tt = useThemeText();
   // Only a step back in history restores the list; opening the notebook afresh reloads it.
   const cameBack = useNavigationType() === 'POP';
   const restored = cameBack && snapshot?.notebookId === id ? snapshot : null;
@@ -48,6 +50,7 @@ export function Timeline() {
   const request = useRef(0);
   const skipFirstLoad = useRef(!!restored);
   const sentinel = useRef<HTMLDivElement | null>(null);
+  useNotebookTheme(id, notebook);
 
   useEffect(() => {
     api.notebook(id).then(setNotebook, (err) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic')));
@@ -189,7 +192,7 @@ export function Timeline() {
               className={`chip kind-${kind} ${filters.kind === kind ? 'is-active' : ''}`}
               onClick={() => setFilters((f) => ({ ...f, kind: f.kind === kind ? '' : kind }))}
             >
-              <Icon name={kind} size={14} /> {t(`kinds.${kind}`)}
+              <Icon name={kind} size={14} /> {tt(`kinds.${kind}`)}
               {notebook && notebook.kinds[kind] > 0 && <span className="chip-count">{notebook.kinds[kind]}</span>}
             </button>
           ))}
@@ -236,7 +239,9 @@ export function Timeline() {
       <div className="timeline">
         {months.map(({ month, memories }) => (
           <section key={month} className="timeline-month">
-            <h2 className="month-title">{formatMonth(month, locale)}</h2>
+            <h2 className="month-title">
+              {tt('timeline.month', { month: formatMonth(month, locale), number: Number(month.slice(5)) })}
+            </h2>
             {memories.map((m) => (
               <MemoryCard key={m.id} memory={m} />
             ))}

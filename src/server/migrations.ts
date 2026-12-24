@@ -185,4 +185,12 @@ CREATE TABLE memory_shares (
 );
 `,
   },
+  {
+    // The look of a notebook, chosen by any member. Not constrained here: the
+    // list of themes grows with the client, and an unknown value reads as paper.
+    id: '0005_notebook_theme',
+    sql: `
+ALTER TABLE notebooks ADD COLUMN theme TEXT NOT NULL DEFAULT 'paper';
+`,
+  },
 ];

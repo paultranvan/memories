@@ -14,6 +14,7 @@ import type {
   MemoryPage,
   NotebookDetail,
   NotebookSummary,
+  NotebookTheme,
   OnThisDayItem,
   PublicShare,
   PublicShareInput,
@@ -153,6 +154,7 @@ export const api = {
   notebook: (id: string) => json<NotebookDetail>('GET', `/notebooks/${id}`),
   updateNotebook: (id: string, name: string, emoji: string | null) =>
     json<NotebookDetail>('PATCH', `/notebooks/${id}`, { name, emoji }),
+  setNotebookTheme: (id: string, theme: NotebookTheme) => json<NotebookDetail>('PUT', `/notebooks/${id}/theme`, { theme }),
   deleteNotebook: (id: string) => json<void>('DELETE', `/notebooks/${id}`),
   removeMember: (id: string, userId: string) => json<void>('DELETE', `/notebooks/${id}/members/${userId}`),
   createInvite: (id: string) => json<InviteCreated>('POST', `/notebooks/${id}/invites`),
