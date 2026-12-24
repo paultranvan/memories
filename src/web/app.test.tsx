@@ -1282,4 +1282,50 @@ describe('notebook themes', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Cahier' }).getAttribute('aria-checked')).toBe('true'));
     expect(root.dataset.theme).toBe('school');
   });
+
+  it('keeps a theme saved while a rename was under way', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+    // The rename's answer, already produced with the paper theme, arrives only once released.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let renamed = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await route(input, init);
+      if (init?.method === 'PATCH' && String(input).endsWith(`/notebooks/${nb.id}`)) {
+        renamed = true;
+        await held;
+      }
+      return response;
+    });
+    const stored = () => (t.ctx.db.prepare('SELECT name, theme FROM notebooks').get() as { name: string; theme: string });
+    const shown = () => document.querySelector('[role=radio][aria-checked=true] .theme-tile-name')?.textContent;
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    const nameField = await screen.findByDisplayValue('Lou');
+    fireEvent.change(nameField, { target: { value: 'Lou et Max' } });
+    fireEvent.submit(nameField.closest('form')!);
+    await waitFor(() => expect(renamed).toBe(true));
+    expect(stored()).toEqual({ name: 'Lou et Max', theme: 'paper' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Journal de bord' }));
+    await waitFor(() => expect(stored().theme).toBe('mission'));
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(shown()).toBe('Journal de bord');
+    expect(root.dataset.theme).toBe('mission');
+
+    vi.resetModules();
+    await start();
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Journal de bord' }).getAttribute('aria-checked')).toBe('true'));
+    expect(root.dataset.theme).toBe('mission');
+    expect(stored()).toEqual({ name: 'Lou et Max', theme: 'mission' });
+  });
 });

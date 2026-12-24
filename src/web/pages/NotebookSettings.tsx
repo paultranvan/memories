@@ -56,8 +56,9 @@ export function NotebookSettings() {
     setError(null);
     try {
       const nb = await api.updateNotebook(id, name.trim(), emoji.trim() || null);
-      // A theme chosen meanwhile stays shown while it is being saved.
-      setNotebook({ ...nb, theme: wantedTheme.current ?? nb.theme });
+      // The theme is chosen and saved on its own: the one shown is either being
+      // saved or the latest confirmed, possibly newer than this answer's.
+      setNotebook((current) => ({ ...nb, theme: current?.theme ?? nb.theme }));
     } catch (err) {
       fail(err);
     } finally {
