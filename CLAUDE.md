@@ -67,6 +67,12 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
     Touch taps are recognised from pointer events; mouse double clicks are the
     browser's dblclick, and a mouse click closes only on the background.
     `lib/modal.ts` makes the view modal (page behind inert, still, focus kept).
+  - `lib/theme.ts`: notebook themes. `useNotebookTheme` sets `data-theme` on
+    the root element while a notebook's page is shown and loads that theme's
+    fonts on demand; `useThemeText` reads `theme.<id>.<key>` before `<key>`, for
+    interface words only, never members' content. Theme styles are blocks keyed
+    on `[data-theme='…']` in `styles.css`, each with a dark version. The public
+    page `/s/<token>` is never themed.
   - `i18n/fr.ts` defines the message keys; `en.ts` must provide the same ones.
 - `android/`: Capacitor project, committed. `npm run android:sync` refreshes it.
   - `app/src/main/java/com/paultranvan/memories/ShareTargetPlugin.java`: the

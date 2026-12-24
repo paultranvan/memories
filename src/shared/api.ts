@@ -8,7 +8,8 @@ export type Locale = (typeof LOCALES)[number];
 
 /**
  * Look of a notebook, shared by its members. `paper` is the default; the others
- * are light themes that also change some words of the interface.
+ * also change some words of the interface. Every theme follows the system's
+ * dark mode with a night version of its own.
  */
 export const NOTEBOOK_THEMES = ['paper', 'polaroid', 'travel', 'arcade', 'comic', 'school', 'mission'] as const;
 export type NotebookTheme = (typeof NOTEBOOK_THEMES)[number];
