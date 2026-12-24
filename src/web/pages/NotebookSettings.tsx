@@ -1,11 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import type { InviteCreated, NotebookDetail } from '../../shared/api';
+import { NOTEBOOK_THEMES, type InviteCreated, type NotebookDetail, type NotebookTheme } from '../../shared/api';
 import { api, ApiError, publicOrigin } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../components/Icon';
 import { ErrorNote, Page, Spinner } from '../components/Page';
 import { errorMessage, useI18n } from '../i18n';
+import { loadThemeFonts, useNotebookTheme } from '../lib/theme';
 import { invalidateTimeline } from './Timeline';
 
 export function NotebookSettings() {
@@ -21,11 +22,24 @@ export function NotebookSettings() {
   const [confirming, setConfirming] = useState<'none' | 'leave' | 'delete'>('none');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The theme the server last confirmed, the one shown but not saved yet, and
+  // whether a save is under way: saves run one at a time, the latest choice wins.
+  const savedTheme = useRef<NotebookTheme>('paper');
+  const wantedTheme = useRef<NotebookTheme | null>(null);
+  const savingTheme = useRef(false);
+
+  useNotebookTheme(id, notebook);
+
+  // Every tile shows its theme's own lettering.
+  useEffect(() => {
+    for (const theme of NOTEBOOK_THEMES) loadThemeFonts(theme);
+  }, []);
 
   const fail = (err: unknown) => setError(errorMessage(t, err instanceof ApiError ? err.code : 'generic'));
 
   useEffect(() => {
     api.notebook(id).then((nb) => {
+      savedTheme.current = nb.theme;
       setNotebook(nb);
       setName(nb.name);
       setEmoji(nb.emoji ?? '');
@@ -41,11 +55,45 @@ export function NotebookSettings() {
     setBusy(true);
     setError(null);
     try {
-      setNotebook(await api.updateNotebook(id, name.trim(), emoji.trim() || null));
+      const nb = await api.updateNotebook(id, name.trim(), emoji.trim() || null);
+      // The theme is chosen and saved on its own: the one shown is either being
+      // saved or the latest confirmed, possibly newer than this answer's.
+      setNotebook((current) => ({ ...nb, theme: current?.theme ?? nb.theme }));
     } catch (err) {
       fail(err);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // Applied at once, then saved. A choice made while a save is under way is
+  // saved after it; a failure shows the theme the server last confirmed again.
+  async function chooseTheme(theme: NotebookTheme) {
+    if (!notebook || theme === notebook.theme) return;
+    wantedTheme.current = theme;
+    setNotebook((nb) => nb && { ...nb, theme });
+    setError(null);
+    if (savingTheme.current) return;
+    savingTheme.current = true;
+    try {
+      while (wantedTheme.current && wantedTheme.current !== savedTheme.current) {
+        const target: NotebookTheme = wantedTheme.current;
+        try {
+          const nb = await api.setNotebookTheme(id, target);
+          savedTheme.current = nb.theme;
+          invalidateTimeline();
+          setNotebook({ ...nb, theme: wantedTheme.current ?? nb.theme });
+        } catch (err) {
+          // A newer choice is still saved; otherwise this one is given up.
+          if (wantedTheme.current !== target) continue;
+          wantedTheme.current = null;
+          setNotebook((nb) => nb && { ...nb, theme: savedTheme.current });
+          fail(err);
+        }
+      }
+    } finally {
+      wantedTheme.current = null;
+      savingTheme.current = false;
     }
   }
 
@@ -125,6 +173,37 @@ export function NotebookSettings() {
               </form>
             </section>
           )}
+
+          <section className="section">
+            <h2 className="section-title">{t('theme.title')}</h2>
+            <div className="theme-picker" role="radiogroup" aria-label={t('theme.title')}>
+              {NOTEBOOK_THEMES.map((theme) => (
+                <button
+                  key={theme}
+                  type="button"
+                  role="radio"
+                  aria-checked={notebook.theme === theme}
+                  className="theme-tile"
+                  data-theme={theme}
+                  onClick={() => void chooseTheme(theme)}
+                >
+                  <span className="theme-tile-page" aria-hidden="true">
+                    <span className="theme-tile-card">
+                      <span className="theme-tile-sample">Aa</span>
+                      <span className="theme-tile-kinds">
+                        <i className="kind-first_time" />
+                        <i className="kind-quote" />
+                        <i className="kind-milestone" />
+                        <i className="kind-moment" />
+                      </span>
+                    </span>
+                  </span>
+                  <span className="theme-tile-name">{t(`theme.name.${theme}`)}</span>
+                </button>
+              ))}
+            </div>
+            <p className="field-hint">{t('theme.explain')}</p>
+          </section>
 
           <section className="section">
             <h2 className="section-title">{t('notebook.members')}</h2>

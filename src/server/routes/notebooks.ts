@@ -3,12 +3,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import {
   MEMORY_KINDS,
+  NOTEBOOK_THEMES,
   type InviteCreated,
   type InviteInfo,
   type MemberDTO,
   type MemoryKind,
   type NotebookDetail,
   type NotebookSummary,
+  type NotebookTheme,
 } from '../../shared/api';
 import { requireMember, requireOwner } from '../access';
 import { ApiError, type AppContext, type HonoEnv } from '../context';
@@ -27,6 +29,12 @@ const notebookSchema = z.object({
   emoji: z.string().trim().max(16).nullable().optional(),
 });
 
+const themeSchema = z.object({ theme: z.enum(NOTEBOOK_THEMES) });
+
+function isTheme(value: string): value is NotebookTheme {
+  return (NOTEBOOK_THEMES as readonly string[]).includes(value);
+}
+
 interface SummaryRow {
   id: string;
   name: string;
@@ -35,14 +43,17 @@ interface SummaryRow {
   member_count: number;
   memory_count: number;
   last_occurred_on: string | null;
+  first_occurred_on: string | null;
   cover_media_id: string | null;
+  theme: string;
 }
 
 const SUMMARY_SQL = `
-  SELECT n.id, n.name, n.emoji, nm.role,
+  SELECT n.id, n.name, n.emoji, n.theme, nm.role,
     (SELECT COUNT(*) FROM notebook_members WHERE notebook_id = n.id) AS member_count,
     (SELECT COUNT(*) FROM memories WHERE notebook_id = n.id) AS memory_count,
     (SELECT MAX(occurred_on) FROM memories WHERE notebook_id = n.id) AS last_occurred_on,
+    (SELECT MIN(occurred_on) FROM memories WHERE notebook_id = n.id) AS first_occurred_on,
     (SELECT x.id FROM media x JOIN memories m ON m.id = x.memory_id
       WHERE m.notebook_id = n.id AND x.has_thumb = 1
       ORDER BY m.occurred_on DESC, m.seq DESC, x.position LIMIT 1) AS cover_media_id
@@ -58,7 +69,9 @@ function toSummary(r: SummaryRow): NotebookSummary {
     memberCount: r.member_count,
     memoryCount: r.memory_count,
     lastOccurredOn: r.last_occurred_on,
+    firstOccurredOn: r.first_occurred_on,
     coverMediaId: r.cover_media_id,
+    theme: isTheme(r.theme) ? r.theme : 'paper',
   };
 }
 
@@ -144,6 +157,15 @@ export function notebookRoutes(ctx: AppContext): Hono<HonoEnv> {
     const id = c.req.param('id');
     requireOwner(ctx, id, c.get('user').id);
     ctx.db.prepare('UPDATE notebooks SET name = ?, emoji = ? WHERE id = ?').run(input.name, input.emoji || null, id);
+    return c.json(notebookDetail(ctx, id, c.get('user').id));
+  });
+
+  // The theme is shared decoration: any member may change it, not only the owner.
+  app.put('/notebooks/:id/theme', async (c) => {
+    const { theme } = await parseJson(c, themeSchema);
+    const id = c.req.param('id');
+    requireMember(ctx, id, c.get('user').id);
+    ctx.db.prepare('UPDATE notebooks SET theme = ? WHERE id = ?').run(theme, id);
     return c.json(notebookDetail(ctx, id, c.get('user').id));
   });
 

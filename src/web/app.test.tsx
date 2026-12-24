@@ -1159,3 +1159,173 @@ describe('public links', () => {
     expect(stored()!.expires_at).toBeNull();
   });
 });
+
+describe('notebook themes', () => {
+  it('lets a member dress the notebook, in its look and its words, for every page of it only', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    for (const body of [
+      { kind: 'milestone', title: 'Naissance', occurredOn: '2025-12-12' },
+      { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-12-21' },
+    ]) {
+      await t.call('POST', `/api/notebooks/${nb.id}/memories`, { token: alex.token, body });
+    }
+    // Signing up with the invitation joins the notebook as a member.
+    const invite = (await (await t.call('POST', `/api/notebooks/${nb.id}/invites`, { token: alex.token })).json()) as { token: string };
+    const sam = await t.register('sam', invite.token);
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+
+    // A member who does not own the notebook chooses its theme; the page takes it at once.
+    localStorage.setItem('memories.token', sam.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    const arcade = await screen.findByRole('radio', { name: 'Succès débloqué' });
+    expect(screen.getByRole('radio', { name: 'Papier' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(arcade);
+    expect(root.dataset.theme).toBe('arcade');
+    await waitFor(() => expect(t.ctx.db.prepare('SELECT theme FROM notebooks').get()).toEqual({ theme: 'arcade' }));
+    expect(arcade.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Journal de bord' }));
+    await waitFor(() => expect(t.ctx.db.prepare('SELECT theme FROM notebooks').get()).toEqual({ theme: 'mission' }));
+
+    // The timeline speaks the theme's words: days counted from the first memory, its own kinds.
+    await click('Retour');
+    await screen.findByText('Premiers pas');
+    expect(root.dataset.theme).toBe('mission');
+    screen.getByText('J+374');
+    screen.getByText('J+0');
+    screen.getAllByText('Op. alex');
+    screen.getByText('Journal · décembre 2026');
+    screen.getByRole('button', { name: /Objectifs/ });
+
+    // Outside the notebook, the app is back to paper.
+    await click('Retour');
+    await screen.findByRole('link', { name: /Lou/ });
+    expect(root.dataset.theme).toBeUndefined();
+  });
+
+  it('saves rapid choices one at a time, the latest winning, and falls back to the saved theme on failure', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+    // Theme saves wait for `release`, and the next ones fail while `failing` is set.
+    const saves: string[] = [];
+    let gate: Promise<void> = Promise.resolve();
+    let release = () => {};
+    const hold = () => {
+      gate = new Promise((resolve) => (release = resolve));
+    };
+    let failing = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/theme')) return route(input, init);
+      saves.push((JSON.parse(String(init!.body)) as { theme: string }).theme);
+      await gate;
+      if (failing > 0) {
+        failing--;
+        return new Response(JSON.stringify({ error: 'generic' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+      }
+      return route(input, init);
+    });
+    const stored = () => (t.ctx.db.prepare('SELECT theme FROM notebooks').get() as { theme: string }).theme;
+    const tile = (name: string) => screen.getByRole('radio', { name });
+    const shown = () => document.querySelector('[role=radio][aria-checked=true] .theme-tile-name')?.textContent;
+    const settle = () => waitFor(() => expect(document.querySelector('.theme-picker')).toBeTruthy()).then(() => new Promise((r) => setTimeout(r, 20)));
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    await screen.findByRole('radio', { name: 'Papier' });
+
+    // Three quick choices while the first save is slow: the last one is shown,
+    // the middle one is never sent, and the slow answer does not undo the last.
+    hold();
+    fireEvent.click(tile('Succès débloqué'));
+    fireEvent.click(tile('Bulles'));
+    fireEvent.click(tile('Journal de bord'));
+    expect(shown()).toBe('Journal de bord');
+    expect(root.dataset.theme).toBe('mission');
+    release();
+    await waitFor(() => expect(stored()).toBe('mission'));
+    await settle();
+    expect(saves).toEqual(['arcade', 'mission']);
+    expect(shown()).toBe('Journal de bord');
+
+    // A failed save shows the saved theme again, with the error.
+    failing = 1;
+    fireEvent.click(tile('Polaroid'));
+    await screen.findByText("Quelque chose n'a pas fonctionné. Réessayez.");
+    await waitFor(() => expect(shown()).toBe('Journal de bord'));
+    expect(root.dataset.theme).toBe('mission');
+    expect(stored()).toBe('mission');
+
+    // A failure followed by a newer choice: the newer one is still saved.
+    hold();
+    failing = 1;
+    fireEvent.click(tile('Carnet de route'));
+    fireEvent.click(tile('Cahier'));
+    release();
+    await waitFor(() => expect(stored()).toBe('school'));
+    await settle();
+    expect(shown()).toBe('Cahier');
+    expect(screen.queryByText("Quelque chose n'a pas fonctionné. Réessayez.")).toBeNull();
+
+    // After a reload, the saved theme is the one shown.
+    vi.resetModules();
+    await start();
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Cahier' }).getAttribute('aria-checked')).toBe('true'));
+    expect(root.dataset.theme).toBe('school');
+  });
+
+  it('keeps a theme saved while a rename was under way', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+    // The rename's answer, already produced with the paper theme, arrives only once released.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let renamed = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await route(input, init);
+      if (init?.method === 'PATCH' && String(input).endsWith(`/notebooks/${nb.id}`)) {
+        renamed = true;
+        await held;
+      }
+      return response;
+    });
+    const stored = () => (t.ctx.db.prepare('SELECT name, theme FROM notebooks').get() as { name: string; theme: string });
+    const shown = () => document.querySelector('[role=radio][aria-checked=true] .theme-tile-name')?.textContent;
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    const nameField = await screen.findByDisplayValue('Lou');
+    fireEvent.change(nameField, { target: { value: 'Lou et Max' } });
+    fireEvent.submit(nameField.closest('form')!);
+    await waitFor(() => expect(renamed).toBe(true));
+    expect(stored()).toEqual({ name: 'Lou et Max', theme: 'paper' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Journal de bord' }));
+    await waitFor(() => expect(stored().theme).toBe('mission'));
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(shown()).toBe('Journal de bord');
+    expect(root.dataset.theme).toBe('mission');
+
+    vi.resetModules();
+    await start();
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Journal de bord' }).getAttribute('aria-checked')).toBe('true'));
+    expect(root.dataset.theme).toBe('mission');
+    expect(stored()).toEqual({ name: 'Lou et Max', theme: 'mission' });
+  });
+});

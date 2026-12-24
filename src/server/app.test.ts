@@ -280,6 +280,30 @@ describe('notebooks and sharing', () => {
     ).toBe(204);
     expect((await t.call('GET', `/api/notebooks/${nb.id}`, { token: sam.token })).status).toBe(404);
   });
+
+  it('lets any member choose the theme of a notebook, shared by all', async () => {
+    const alex = await t.register('alex');
+    const sam = await t.register('sam');
+    const eve = await t.register('eve');
+    const nb = await notebook(alex.token);
+    expect(nb).toMatchObject({ theme: 'paper', firstOccurredOn: null });
+    await memory(alex.token, nb.id, { title: 'Later', occurredOn: '2026-03-02' });
+    await memory(alex.token, nb.id, { title: 'Earlier', occurredOn: '2025-12-12' });
+    const invite = (await (
+      await t.call('POST', `/api/notebooks/${nb.id}/invites`, { token: alex.token })
+    ).json()) as InviteCreated;
+    await t.call('POST', '/api/invites/accept', { token: sam.token, body: { token: invite.token } });
+
+    // A member who is not the owner may change it.
+    const set = await t.call('PUT', `/api/notebooks/${nb.id}/theme`, { token: sam.token, body: { theme: 'arcade' } });
+    expect(set.status).toBe(200);
+    expect(await set.json()).toMatchObject({ theme: 'arcade', firstOccurredOn: '2025-12-12' });
+    const mine = (await (await t.call('GET', '/api/notebooks', { token: alex.token })).json()) as NotebookSummary[];
+    expect(mine[0]).toMatchObject({ theme: 'arcade' });
+
+    expect((await t.call('PUT', `/api/notebooks/${nb.id}/theme`, { token: sam.token, body: { theme: 'dark' } })).status).toBe(400);
+    expect((await t.call('PUT', `/api/notebooks/${nb.id}/theme`, { token: eve.token, body: { theme: 'comic' } })).status).toBe(404);
+  });
 });
 
 describe('memories', () => {

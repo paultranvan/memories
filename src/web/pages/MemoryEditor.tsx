@@ -12,6 +12,7 @@ import { probeAudioDuration, withAudioType } from '../lib/audio-files';
 import { formatDuration, today } from '../lib/dates';
 import type { VideoCompressionFailure } from '../lib/compress-video';
 import { takeSharedFiles } from '../lib/share-target';
+import { useNotebookTheme, useThemeText } from '../lib/theme';
 import { probeVideo } from '../lib/video';
 import { invalidateTimeline } from './Timeline';
 
@@ -33,6 +34,7 @@ const nextKey = () => `p${++pendingCounter}`;
 export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const { id = '' } = useParams();
   const { t } = useI18n();
+  const tt = useThemeText();
   const navigate = useNavigate();
 
   const [notebookId, setNotebookId] = useState(mode === 'create' ? id : '');
@@ -60,6 +62,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
   const [compressing, setCompressing] = useState<{ name: string; percent: number } | null>(null);
   const compression = useRef<AbortController | null>(null);
   const savedId = useRef<string | null>(mode === 'edit' ? id : null);
+  useNotebookTheme(notebookId || undefined);
   // The server's upload limit: a larger file is refused when chosen, never sent.
   const [maxUploadBytes, setMaxUploadBytes] = useState<number | null>(null);
 
@@ -309,7 +312,7 @@ export function MemoryEditor({ mode }: { mode: 'create' | 'edit' }) {
               onClick={() => setKind(k)}
             >
               <Icon name={k} size={20} />
-              <span>{t(`kind.${k}`)}</span>
+              <span>{tt(`kind.${k}`)}</span>
             </button>
           ))}
         </div>

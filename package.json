@@ -22,6 +22,16 @@
     "media:prune": "node --env-file-if-exists=.env dist/server/prune-originals.js"
   },
   "dependencies": {
+    "@fontsource-variable/caveat": "^5.3.1",
+    "@fontsource-variable/playwrite-fr-moderne": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/comic-neue": "^5.3.1",
+    "@fontsource/patrick-hand": "^5.3.1",
+    "@fontsource/press-start-2p": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
+    "@fontsource/special-elite": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "@hono/node-server": "^2.1.11",
     "better-sqlite3": "^13.2.0",
     "hono": "^5.0.1",
