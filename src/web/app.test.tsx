@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { File as NodeFile } from 'node:buffer';
 import sharp from 'sharp';
@@ -86,6 +86,55 @@ function readBlob(blob: Blob): Promise<ArrayBuffer> {
     reader.onerror = () => reject(reader.error);
     reader.readAsArrayBuffer(blob);
   });
+}
+
+// A memory with two uploaded photos, open on its page, and accessors for the full-screen view.
+async function openPhotoMemory() {
+  const alex = await t.register('alex');
+  const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+  const memory = (await (
+    await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+      token: alex.token,
+      body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+    })
+  ).json()) as { id: string };
+  // Stored as the upload route does (jsdom's FormData does not reach the in-process server).
+  const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#48a' } }).png().toBuffer();
+  const { storePhoto } = await import('../server/media-store');
+  const { insertMedia } = await import('../server/routes/media');
+  const base = { memory_id: memory.id, source: 'upload' as const, immich_asset_id: null, immich_base_url: null, taken_at: null };
+  for (const [position, id] of ['p1', 'p2'].entries()) {
+    const stored = await storePhoto(t.ctx.mediaDir, id, png);
+    insertMedia(t.ctx, { ...base, id, kind: 'photo', ...stored, duration_ms: null, position }, alex.user.id);
+  }
+  const { createObjectURL, revokeObjectURL } = URL;
+  Object.assign(URL, { createObjectURL: () => 'blob:fetched', revokeObjectURL: () => {} });
+  onTestFinished(() => {
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+  });
+
+  localStorage.setItem('memories.token', alex.token);
+  window.location.hash = `#/m/${memory.id}`;
+  await start();
+  await waitFor(() => expect(document.querySelectorAll('.photo-open')).toHaveLength(2));
+  const dialog = () => document.querySelector('.lightbox');
+  const area = () => document.querySelector<HTMLElement>('.zoomable')!;
+  const transform = () => document.querySelector<HTMLElement>('.zoomable-content')!.style.transform;
+  const scale = () => Number(/scale\(([\d.]+)\)/.exec(transform())![1]);
+  const translateX = () => Number(/translate\((-?[\d.]+)px/.exec(transform())![1]);
+  const open = async (i: number) => {
+    // A real click focuses the button; jsdom's synthetic one does not.
+    const button = document.querySelectorAll<HTMLElement>('.photo-open')[i]!;
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    // The image is still the protected blob of the preview.
+    await waitFor(() => expect(dialog()!.querySelector('img[src="blob:fetched"]')).not.toBeNull());
+    // jsdom has no layout: the view is a phone screen, where the 64 x 48 photo is fitted to 400 x 300.
+    area().getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 800 }) as DOMRect;
+  };
+
+  return { nb, dialog, area, scale, translateX, open };
 }
 
 let mounted: { unmount: () => void } | null = null;
@@ -605,6 +654,273 @@ describe('the app, from first launch to a shared memory', () => {
 });
 
 describe('push notifications', () => {
+  it('zooms a photo in the full-screen view, closes on a tap only at the fitted size, and opens again at 1x', async () => {
+    const { dialog, area, scale, open } = await openPhotoMemory();
+
+    // The view opens fitted; a double click zooms in, a second one returns to the fitted size.
+    await open(0);
+    expect(scale()).toBe(1);
+    fireEvent.doubleClick(area(), { clientX: 10, clientY: 10 });
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.doubleClick(area(), { clientX: 10, clientY: 10 });
+    expect(scale()).toBe(1);
+
+    // The wheel zooms too, never past the bounds.
+    fireEvent.wheel(area(), { deltaY: -100000, clientX: 5, clientY: 5 });
+    expect(scale()).toBe(5);
+    fireEvent.wheel(area(), { deltaY: 100000, ctrlKey: true });
+    expect(scale()).toBe(1);
+
+    // Zoomed, a tap on the overlay does not close the view; Escape does.
+    fireEvent.doubleClick(area());
+    fireEvent.click(area());
+    await new Promise((r) => setTimeout(r, 400));
+    expect(dialog()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(dialog()).toBeNull());
+
+    // Opened again, it starts fitted; the close button closes it even zoomed.
+    await open(0);
+    expect(scale()).toBe(1);
+    fireEvent.doubleClick(area());
+    expect(scale()).toBeGreaterThan(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));
+    await waitFor(() => expect(dialog()).toBeNull());
+
+    // Another photo starts fitted too, and at that size a tap on the overlay closes it.
+    await open(1);
+    expect(scale()).toBe(1);
+    fireEvent.click(area());
+    await waitFor(() => expect(dialog()).toBeNull());
+  });
+
+  it('tells taps, double presses and gestures apart in the full-screen view, with real pointer sequences', async () => {
+    const { dialog, area, scale, translateX, open } = await openPhotoMemory();
+    await open(0);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const at = (pointerType: string, pointerId: number, x: number, y: number) => ({ pointerType, pointerId, isPrimary: pointerId === 1, button: 0, clientX: x, clientY: y });
+    const down = (type: string, id = 1, x = 200, y = 400) => fireEvent.pointerDown(area(), at(type, id, x, y));
+    const move = (type: string, id: number, x: number, y: number) => fireEvent.pointerMove(area(), at(type, id, x, y));
+    const up = (type: string, id = 1, x = 200, y = 400) => fireEvent.pointerUp(area(), at(type, id, x, y));
+    const mouseClick = (detail: number, x = 200, y = 400) => fireEvent.click(area(), { detail, clientX: x, clientY: y });
+    const mouseDouble = (x = 200, y = 400) => fireEvent.doubleClick(area(), { detail: 2, clientX: x, clientY: y });
+
+    // A mouse double click as a browser sends it, on a platform with a slow double-click time: the
+    // second press 700 ms after the first. A click on the photo never closes, so it is not lost.
+    down('mouse');
+    up('mouse');
+    mouseClick(1);
+    await wait(700);
+    expect(dialog()).not.toBeNull();
+    down('mouse');
+    up('mouse');
+    mouseClick(2);
+    mouseDouble();
+    expect(scale()).toBe(2.5);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+    // Zoomed, the same slow double click returns to the fitted size.
+    down('mouse');
+    up('mouse');
+    mouseClick(1);
+    await wait(700);
+    down('mouse');
+    up('mouse');
+    mouseClick(2);
+    mouseDouble();
+    expect(scale()).toBe(1);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+
+    // A second press held across what used to be the close deadline is still a double click.
+    down('mouse');
+    up('mouse');
+    mouseClick(1);
+    await wait(400);
+    down('mouse');
+    await wait(300);
+    expect(dialog()).not.toBeNull();
+    up('mouse');
+    mouseClick(2);
+    mouseDouble();
+    expect(scale()).toBe(2.5);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+
+    // Touch: zoomed, a tap does not close; a double tap returns to the fitted size, and the browser's dblclick after it is ignored.
+    down('touch');
+    up('touch');
+    mouseClick(1);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+    down('touch');
+    up('touch');
+    await wait(150);
+    down('touch');
+    up('touch');
+    mouseClick(1);
+    fireEvent.doubleClick(area());
+    expect(scale()).toBe(1);
+    // A double tap zooms in.
+    down('touch');
+    up('touch');
+    await wait(150);
+    down('touch');
+    up('touch');
+    expect(scale()).toBe(2.5);
+    down('touch');
+    up('touch');
+    await wait(150);
+    down('touch');
+    up('touch');
+    expect(scale()).toBe(1);
+
+    // A pinch zooms around the fingers; the finger left pans; neither, nor the click after, closes the view.
+    down('touch', 1, 150, 400);
+    down('touch', 2, 250, 400);
+    move('touch', 2, 350, 400);
+    expect(scale()).toBeCloseTo(2);
+    up('touch', 2, 350, 400);
+    const before = translateX();
+    move('touch', 1, 100, 400);
+    expect(translateX()).toBeCloseTo(before - 50);
+    up('touch', 1, 100, 400);
+    mouseClick(1);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+    expect(scale()).toBeCloseTo(2);
+
+    // Back to the fitted size once the touch gesture is over.
+    await wait(100);
+    mouseDouble();
+    expect(scale()).toBe(1);
+
+    // A mouse drag over the background is no click.
+    down('mouse', 1, 200, 100);
+    move('mouse', 1, 260, 100);
+    up('mouse', 1, 260, 100);
+    mouseClick(1, 260, 100);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+    // Zoomed, a click on the background does not close either.
+    mouseDouble();
+    expect(scale()).toBe(2.5);
+    mouseClick(1, 200, 10);
+    expect(dialog()).not.toBeNull();
+    mouseDouble();
+    expect(scale()).toBe(1);
+    // At the fitted size, a click on the photo keeps the view, a click on the background closes it at once.
+    mouseClick(1, 200, 400);
+    await wait(2000);
+    expect(dialog()).not.toBeNull();
+    mouseClick(1, 200, 100);
+    expect(dialog()).toBeNull();
+
+    // A single touch tap at the fitted size closes once the double-tap time is over, not before.
+    vi.useRealTimers();
+    await open(0);
+    down('touch');
+    up('touch');
+    await new Promise((r) => setTimeout(r, 150));
+    expect(dialog()).not.toBeNull();
+    await waitFor(() => expect(dialog()).toBeNull());
+  });
+
+  it('keeps a zoomed photo within the screen when the screen turns, with no further gesture', async () => {
+    // jsdom has no ResizeObserver: this one delivers size changes when told.
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          observers.push(this.callback);
+        }
+        disconnect() {
+          observers.splice(observers.indexOf(this.callback), 1);
+        }
+      },
+    );
+    const { area, scale, open } = await openPhotoMemory();
+    await open(0);
+    const translate = () => {
+      const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(document.querySelector<HTMLElement>('.zoomable-content')!.style.transform)!;
+      return { x: Number(match[1]), y: Number(match[2]) };
+    };
+    // Portrait, 400 x 800: the 64 x 48 photo is fitted to 400 x 300. Zoom 5x and pan to its bottom right corner.
+    fireEvent.wheel(area(), { deltaY: -100000, clientX: 400, clientY: 550 });
+    expect(scale()).toBe(5);
+    fireEvent.pointerDown(area(), { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 200, clientY: 400 });
+    fireEvent.pointerMove(area(), { pointerType: 'mouse', pointerId: 1, clientX: -5000, clientY: -5000 });
+    fireEvent.pointerUp(area(), { pointerType: 'mouse', pointerId: 1, clientX: -5000, clientY: -5000 });
+    expect(translate()).toEqual({ x: 400 - 400 * 5, y: 800 - 550 * 5 });
+
+    // Landscape, 800 x 400: the photo is fitted to 533 x 400, at 5x 2667 x 2000.
+    area().getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400 }) as DOMRect;
+    act(() => observers.forEach((notify) => notify()));
+    const { x, y } = translate();
+    const width = (400 * 4) / 3;
+    const left = x + ((800 - width) / 2) * 5;
+    expect(scale()).toBe(5);
+    expect(left).toBeLessThanOrEqual(0);
+    expect(left + width * 5).toBeGreaterThanOrEqual(800);
+    expect(y).toBeLessThanOrEqual(0);
+    // Left as it was, the bottom of the image would be at 50 px, leaving the screen mostly empty.
+    expect(y + 400 * 5).toBeGreaterThanOrEqual(400);
+  });
+
+  it('locks the page behind the full-screen view, over the close button too, and unlocks it however the view goes', async () => {
+    const { nb, dialog, area, scale, open } = await openPhotoMemory();
+    const locked = () => document.documentElement.style.overflow === 'hidden' && document.body.style.overflow === 'hidden';
+    expect(locked()).toBe(false);
+
+    await open(0);
+    expect(locked()).toBe(true);
+    // Keys go to the dialog, not to the page or the photo button behind, which is inert.
+    expect(document.activeElement).toBe(dialog());
+    expect(document.getElementById('root')!.hasAttribute('inert')).toBe(true);
+    // Tab and Shift+Tab stay inside the dialog, on its only control.
+    const close = screen.getByRole('button', { name: 'Fermer' });
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    // Focus that left anyway is brought back by the next Tab.
+    document.querySelector<HTMLElement>('.photo-open')!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    // A wheel or trackpad pinch over the close button neither reaches the page nor zooms the photo.
+    expect(fireEvent.wheel(close, { deltaY: 120 })).toBe(false);
+    expect(fireEvent.wheel(close, { deltaY: -40, ctrlKey: true })).toBe(false);
+    expect(scale()).toBe(1);
+    // Over the photo, the wheel is cancelled too, and zooms.
+    expect(fireEvent.wheel(area(), { deltaY: -200, clientX: 200, clientY: 400 })).toBe(false);
+    expect(scale()).toBeGreaterThan(1);
+    // The close button and Escape still work, and unlock the page.
+    fireEvent.click(close);
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(locked()).toBe(false);
+    expect(document.getElementById('root')!.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(document.querySelectorAll('.photo-open')[0]);
+    await open(1);
+    expect(locked()).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(locked()).toBe(false);
+
+    // Leaving the page with the view open unlocks it as well.
+    await open(0);
+    window.location.hash = `#/n/${nb.id}`;
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(locked()).toBe(false);
+  });
+
   it('registers nothing outside the Android app', async () => {
     const alex = await t.register('alex');
     const requested: string[] = [];

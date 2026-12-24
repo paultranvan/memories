@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MediaDTO } from '../../shared/api';
 import { useI18n } from '../i18n';
 import { formatDuration } from '../lib/dates';
 import { mediaUrl, useMediaUrl, useNearViewport } from '../lib/media';
+import { useModal } from '../lib/modal';
 import { Icon, PlayIcon } from './Icon';
+import { ZoomableImage } from './ZoomableImage';
 
 /** A protected image, fetched when it comes near the viewport. */
 export function AuthedImage({ path, alt = '', className }: { path: string; alt?: string; className?: string }) {
@@ -65,7 +68,7 @@ export function PhotoGrid({ photos }: { photos: MediaDTO[] }) {
   );
 }
 
-/** Full-width photos with a full-screen view on tap. */
+/** Full-width photos with a full-screen view on tap, where they can be zoomed. */
 export function PhotoList({ photos }: { photos: MediaDTO[] }) {
   const { t } = useI18n();
   const [open, setOpen] = useState<MediaDTO | null>(null);
@@ -95,15 +98,31 @@ export function PhotoList({ photos }: { photos: MediaDTO[] }) {
           </figure>
         ))}
       </div>
-      {open && (
-        <div className="lightbox" role="dialog" aria-modal="true" onClick={() => setOpen(null)}>
-          <AuthedImage path={`/media/${open.id}/preview`} />
-          <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')}>
-            <Icon name="close" />
-          </button>
-        </div>
-      )}
+      {open && <Lightbox key={open.id} photo={open} onClose={() => setOpen(null)} />}
     </>
+  );
+}
+
+/**
+ * Full-screen view of one photo, modal: rendered at the end of `<body>`, the
+ * rest of the page inert and still behind it while it is open.
+ */
+function Lightbox({ photo, onClose }: { photo: MediaDTO; onClose: () => void }) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref);
+  return createPortal(
+    <div ref={ref} className="lightbox" role="dialog" aria-modal="true" tabIndex={-1}>
+      <ZoomableImage
+        path={`/media/${photo.id}/preview`}
+        natural={photo.width && photo.height ? { width: photo.width, height: photo.height } : null}
+        onDismiss={onClose}
+      />
+      <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')} onClick={onClose}>
+        <Icon name="close" />
+      </button>
+    </div>,
+    document.body,
   );
 }
 
