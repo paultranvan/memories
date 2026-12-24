@@ -6,7 +6,10 @@ import sharp from 'sharp';
 import { createTestApp, type TestApp } from '../server/test-helpers';
 
 // Stands in for the native push plugin: in a browser it must never be called.
+// Like Capacitor's proxy, it answers `then` with a method that never calls
+// back, so that resolving a promise with the plugin itself hangs here too.
 const pushPlugin = vi.hoisted(() => ({
+  then: vi.fn(),
   checkPermissions: vi.fn(),
   requestPermissions: vi.fn(),
   register: vi.fn(),
@@ -650,10 +653,10 @@ describe('push notifications', () => {
       handlers.registration?.({ value: deviceToken } as never);
     });
     const { api } = await import('./api');
-    const { createPushController } = await import('./lib/push');
+    const { createPushController, loadPush } = await import('./lib/push');
     const push = createPushController({
       available: true,
-      load: async () => pushPlugin as never,
+      load: loadPush,
       api,
       now: () => 1_700_000_000_000,
     });

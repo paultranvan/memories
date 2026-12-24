@@ -22,8 +22,12 @@ export type PushPlugin = Pick<
   'checkPermissions' | 'requestPermissions' | 'register' | 'unregister' | 'createChannel' | 'addListener'
 >;
 
-let plugin: Promise<Plugin> | null = null;
-const load = () => (plugin ??= import('@capacitor/push-notifications').then((m) => m.PushNotifications));
+// A Capacitor plugin is a Proxy that answers every property, `then` included,
+// with a native method. Resolving a promise (or returning from an async
+// function) with the plugin itself makes the promise call `plugin.then(...)`,
+// a native method that does not exist and never calls back: the promise never
+// settles. So the module is resolved, and the plugin read from it afterwards.
+export const loadPush = (): Promise<{ PushNotifications: PushPlugin }> => import('@capacitor/push-notifications');
 
 export type PushState =
   /** A browser, or an app built without Firebase configuration. */
@@ -60,7 +64,8 @@ const shortReason = (value: unknown): string => {
 
 export interface PushDeps {
   available: boolean;
-  load: () => Promise<PushPlugin>;
+  /** Resolves the module, never the plugin itself (see `loadPush`). */
+  load: () => Promise<{ PushNotifications: PushPlugin }>;
   api: Pick<typeof api, 'registerPushToken' | 'unregisterPushToken'>;
   now?: () => number;
 }
@@ -102,7 +107,7 @@ export function createPushController(deps: PushDeps) {
   async function run(ask: boolean, force: boolean): Promise<void> {
     if (!deps.available || !started) return;
     try {
-      const push = await deps.load();
+      const push = (await deps.load()).PushNotifications;
       let permission = await push.checkPermissions();
       const prompt = permission.receive === 'prompt' || permission.receive === 'prompt-with-rationale';
       if (prompt && ask) permission = await push.requestPermissions();
@@ -199,7 +204,7 @@ export function createPushController(deps: PushDeps) {
         }
       }
       try {
-        const push = await deps.load();
+        const push = (await deps.load()).PushNotifications;
         await Promise.all(listeners.map((l) => l.remove()));
         listeners = [];
         await push.unregister();
@@ -210,7 +215,7 @@ export function createPushController(deps: PushDeps) {
   };
 }
 
-export const push = createPushController({ available: pushAvailable, load, api });
+export const push = createPushController({ available: pushAvailable, load: loadPush, api });
 
 export const startPush = (userLocale: Locale, channelName: string) => push.start(userLocale, channelName);
 export const stopPush = (withServer: boolean) => push.stop(withServer);
@@ -218,8 +223,8 @@ export const stopPush = (withServer: boolean) => push.stop(withServer);
 /** Opens the memory of a tapped notification. Installed once, at launch, signed in or not. */
 export async function listenToNotificationTaps(): Promise<void> {
   if (!pushAvailable) return;
-  const plugin = await load();
-  await plugin.addListener('pushNotificationActionPerformed', (action) => {
+  const { PushNotifications } = await import('@capacitor/push-notifications');
+  await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
     const data = action.notification.data as Partial<MemoryAddedPushData> | undefined;
     if (typeof data?.memoryId === 'string' && /^[0-9a-f-]{36}$/.test(data.memoryId)) {
       window.location.hash = `#/m/${data.memoryId}`;
