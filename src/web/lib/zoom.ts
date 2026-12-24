@@ -93,3 +93,25 @@ export function isOnImage(view: View, at: Point, box: Size, image: Size): boolea
   const top = view.y + ((box.height - image.height) / 2) * view.scale;
   return at.x >= left && at.x <= left + image.width * view.scale && at.y >= top && at.y <= top + image.height * view.scale;
 }
+
+/**
+ * After the box was resized (rotation, window resize), the fitted image has a
+ * new size: keeps the same zoom and the same image point at the centre of the
+ * box, within the new bounds.
+ */
+export function rebaseView(view: View, before: { box: Size; image: Size }, after: { box: Size; image: Size }): View {
+  if (before.image.width <= 0 || before.image.height <= 0) return clampView(view, after.box, after.image);
+  const axis = (offset: number, boxBefore: number, imageBefore: number, boxAfter: number, imageAfter: number) => {
+    const fraction = (boxBefore / 2 - (offset + ((boxBefore - imageBefore) / 2) * view.scale)) / (imageBefore * view.scale);
+    return boxAfter / 2 - fraction * imageAfter * view.scale - ((boxAfter - imageAfter) / 2) * view.scale;
+  };
+  return clampView(
+    {
+      scale: view.scale,
+      x: axis(view.x, before.box.width, before.image.width, after.box.width, after.image.width),
+      y: axis(view.y, before.box.height, before.image.height, after.box.height, after.image.height),
+    },
+    after.box,
+    after.image,
+  );
+}

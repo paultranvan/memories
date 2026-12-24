@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampView, FITTED, fittedSize, isOnImage, MAX_SCALE, panBy, pinch, toggleZoom, zoomAt } from './zoom';
+import { clampView, FITTED, fittedSize, isOnImage, rebaseView, MAX_SCALE, panBy, pinch, toggleZoom, zoomAt } from './zoom';
 
 const box = { width: 400, height: 800 };
 // A landscape photo fitted in a portrait screen: 400 x 300, centred (250 px above and below).
@@ -53,5 +53,30 @@ describe('zoom arithmetic', () => {
     const zoomed = clampView({ scale: 2, x: -200, y: 0 }, box, image);
     expect(isOnImage(zoomed, { x: 200, y: 150 }, box, image)).toBe(true);
     expect(isOnImage(zoomed, { x: 200, y: 50 }, box, image)).toBe(false);
+  });
+
+  it('brings a zoomed view back within the new bounds after a rotation, around the same point', () => {
+    // A portrait photo zoomed 5x and panned to its bottom edge, in portrait.
+    const portrait = { width: 1536, height: 2048 };
+    const tall = { box: { width: 400, height: 800 }, image: fittedSize({ width: 400, height: 800 }, portrait) };
+    const wide = { box: { width: 800, height: 400 }, image: fittedSize({ width: 800, height: 400 }, portrait) };
+    const view = clampView({ scale: 5, x: -800, y: -1e6 }, tall.box, tall.image);
+    expect(view.y).toBeCloseTo(-2533.33, 1);
+    const rotated = rebaseView(view, tall, wide);
+    // In landscape the image (300 x 400 fitted, 1500 x 2000 at 5x) still covers the box.
+    expect(wide.image).toEqual({ width: 300, height: 400 });
+    const top = rotated.y;
+    expect(top).toBeLessThanOrEqual(0);
+    expect(top + 400 * 5).toBeGreaterThanOrEqual(400);
+    const left = rotated.x + ((800 - 300) / 2) * 5;
+    expect(left).toBeLessThanOrEqual(0);
+    expect(left + 300 * 5).toBeGreaterThanOrEqual(800);
+    // The point at the centre stays the same image point when nothing is clamped.
+    const mid = clampView({ scale: 5, x: -1000, y: -1500 }, tall.box, tall.image);
+    const back = rebaseView(rebaseView(mid, tall, wide), wide, tall);
+    expect(back.x).toBeCloseTo(mid.x);
+    expect(back.y).toBeCloseTo(mid.y);
+    // At the fitted size, the view stays fitted.
+    expect(rebaseView(FITTED, tall, wide)).toEqual(FITTED);
   });
 });

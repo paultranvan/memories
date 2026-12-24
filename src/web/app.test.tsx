@@ -830,6 +830,49 @@ describe('push notifications', () => {
     await waitFor(() => expect(dialog()).toBeNull());
   });
 
+  it('keeps a zoomed photo within the screen when the screen turns, with no further gesture', async () => {
+    // jsdom has no ResizeObserver: this one delivers size changes when told.
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          observers.push(this.callback);
+        }
+        disconnect() {
+          observers.splice(observers.indexOf(this.callback), 1);
+        }
+      },
+    );
+    const { area, scale, open } = await openPhotoMemory();
+    await open(0);
+    const translate = () => {
+      const match = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(document.querySelector<HTMLElement>('.zoomable-content')!.style.transform)!;
+      return { x: Number(match[1]), y: Number(match[2]) };
+    };
+    // Portrait, 400 x 800: the 64 x 48 photo is fitted to 400 x 300. Zoom 5x and pan to its bottom right corner.
+    fireEvent.wheel(area(), { deltaY: -100000, clientX: 400, clientY: 550 });
+    expect(scale()).toBe(5);
+    fireEvent.pointerDown(area(), { pointerType: 'mouse', pointerId: 1, button: 0, clientX: 200, clientY: 400 });
+    fireEvent.pointerMove(area(), { pointerType: 'mouse', pointerId: 1, clientX: -5000, clientY: -5000 });
+    fireEvent.pointerUp(area(), { pointerType: 'mouse', pointerId: 1, clientX: -5000, clientY: -5000 });
+    expect(translate()).toEqual({ x: 400 - 400 * 5, y: 800 - 550 * 5 });
+
+    // Landscape, 800 x 400: the photo is fitted to 533 x 400, at 5x 2667 x 2000.
+    area().getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 400 }) as DOMRect;
+    act(() => observers.forEach((notify) => notify()));
+    const { x, y } = translate();
+    const width = (400 * 4) / 3;
+    const left = x + ((800 - width) / 2) * 5;
+    expect(scale()).toBe(5);
+    expect(left).toBeLessThanOrEqual(0);
+    expect(left + width * 5).toBeGreaterThanOrEqual(800);
+    expect(y).toBeLessThanOrEqual(0);
+    // Left as it was, the bottom of the image would be at 50 px, leaving the screen mostly empty.
+    expect(y + 400 * 5).toBeGreaterThanOrEqual(400);
+  });
+
   it('locks the page behind the full-screen view, over the close button too, and unlocks it however the view goes', async () => {
     const { nb, dialog, area, scale, open } = await openPhotoMemory();
     const locked = () => document.documentElement.style.overflow === 'hidden' && document.body.style.overflow === 'hidden';

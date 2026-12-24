@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { FITTED, fittedSize, isOnImage, panBy, pinch, toggleZoom, zoomAt, type Point, type Size, type View } from '../lib/zoom';
+import { FITTED, fittedSize, isOnImage, panBy, pinch, rebaseView, toggleZoom, zoomAt, type Point, type Size, type View } from '../lib/zoom';
 import { AuthedImage } from './Media';
 
 /**
@@ -53,10 +53,15 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
   };
   useEffect(() => cancelClose, []);
 
+  // The geometry the current view was last computed against.
+  const lastGeometry = useRef<{ box: Size; image: Size }>({ box: { width: 0, height: 0 }, image: { width: 0, height: 0 } });
+
   function geometry(): { box: Size; image: Size; origin: Point } {
     const rect = boxRef.current?.getBoundingClientRect();
     const box = { width: rect?.width ?? 0, height: rect?.height ?? 0 };
-    return { box, image: fittedSize(box, natural), origin: { x: rect?.left ?? 0, y: rect?.top ?? 0 } };
+    const image = fittedSize(box, natural);
+    lastGeometry.current = { box, image };
+    return { box, image, origin: { x: rect?.left ?? 0, y: rect?.top ?? 0 } };
   }
 
   function local(e: { clientX: number; clientY: number }, origin: Point): Point {
@@ -190,6 +195,28 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
     e.stopPropagation();
     if (!fromTouch()) toggleAt(e);
   }
+
+  // A rotation or a window resize changes the fitted image: the view is
+  // rebased on it at once, and a pinch in progress restarts from there.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onResize = () => {
+      const before = lastGeometry.current;
+      const after = geometry();
+      if (before.box.width === after.box.width && before.box.height === after.box.height) return;
+      update(rebaseView(viewRef.current, before, after));
+      if (pinchRef.current) startPinch();
+    };
+    onResize();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
+    const observer = new ResizeObserver(onResize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [natural?.width, natural?.height]);
 
   // React's wheel listeners are passive: the page zoom of a trackpad pinch can only be prevented natively.
   useEffect(() => {
