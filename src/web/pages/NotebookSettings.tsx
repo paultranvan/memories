@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { NOTEBOOK_THEMES, type InviteCreated, type NotebookDetail, type NotebookTheme } from '../../shared/api';
 import { api, ApiError, publicOrigin } from '../api';
@@ -22,6 +22,11 @@ export function NotebookSettings() {
   const [confirming, setConfirming] = useState<'none' | 'leave' | 'delete'>('none');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The theme the server last confirmed, the one shown but not saved yet, and
+  // whether a save is under way: saves run one at a time, the latest choice wins.
+  const savedTheme = useRef<NotebookTheme>('paper');
+  const wantedTheme = useRef<NotebookTheme | null>(null);
+  const savingTheme = useRef(false);
 
   useNotebookTheme(id, notebook);
 
@@ -34,6 +39,7 @@ export function NotebookSettings() {
 
   useEffect(() => {
     api.notebook(id).then((nb) => {
+      savedTheme.current = nb.theme;
       setNotebook(nb);
       setName(nb.name);
       setEmoji(nb.emoji ?? '');
@@ -49,7 +55,9 @@ export function NotebookSettings() {
     setBusy(true);
     setError(null);
     try {
-      setNotebook(await api.updateNotebook(id, name.trim(), emoji.trim() || null));
+      const nb = await api.updateNotebook(id, name.trim(), emoji.trim() || null);
+      // A theme chosen meanwhile stays shown while it is being saved.
+      setNotebook({ ...nb, theme: wantedTheme.current ?? nb.theme });
     } catch (err) {
       fail(err);
     } finally {
@@ -57,18 +65,34 @@ export function NotebookSettings() {
     }
   }
 
-  // Applied at once, then saved: the page around shows the new look meanwhile.
+  // Applied at once, then saved. A choice made while a save is under way is
+  // saved after it; a failure shows the theme the server last confirmed again.
   async function chooseTheme(theme: NotebookTheme) {
     if (!notebook || theme === notebook.theme) return;
-    const before = notebook;
-    setNotebook({ ...notebook, theme });
+    wantedTheme.current = theme;
+    setNotebook((nb) => nb && { ...nb, theme });
     setError(null);
+    if (savingTheme.current) return;
+    savingTheme.current = true;
     try {
-      setNotebook(await api.setNotebookTheme(id, theme));
-      invalidateTimeline();
-    } catch (err) {
-      setNotebook(before);
-      fail(err);
+      while (wantedTheme.current && wantedTheme.current !== savedTheme.current) {
+        const target = wantedTheme.current;
+        try {
+          const nb = await api.setNotebookTheme(id, target);
+          savedTheme.current = nb.theme;
+          invalidateTimeline();
+          setNotebook({ ...nb, theme: wantedTheme.current ?? nb.theme });
+        } catch (err) {
+          // A newer choice is still saved; otherwise this one is given up.
+          if (wantedTheme.current !== target) continue;
+          wantedTheme.current = null;
+          setNotebook((nb) => nb && { ...nb, theme: savedTheme.current });
+          fail(err);
+        }
+      }
+    } finally {
+      wantedTheme.current = null;
+      savingTheme.current = false;
     }
   }
 

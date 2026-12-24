@@ -1207,4 +1207,79 @@ describe('notebook themes', () => {
     await screen.findByRole('link', { name: /Lou/ });
     expect(root.dataset.theme).toBeUndefined();
   });
+
+  it('saves rapid choices one at a time, the latest winning, and falls back to the saved theme on failure', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+    // Theme saves wait for `release`, and the next ones fail while `failing` is set.
+    const saves: string[] = [];
+    let gate: Promise<void> = Promise.resolve();
+    let release = () => {};
+    const hold = () => {
+      gate = new Promise((resolve) => (release = resolve));
+    };
+    let failing = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/theme')) return route(input, init);
+      saves.push((JSON.parse(String(init!.body)) as { theme: string }).theme);
+      await gate;
+      if (failing > 0) {
+        failing--;
+        return new Response(JSON.stringify({ error: 'generic' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+      }
+      return route(input, init);
+    });
+    const stored = () => (t.ctx.db.prepare('SELECT theme FROM notebooks').get() as { theme: string }).theme;
+    const tile = (name: string) => screen.getByRole('radio', { name });
+    const shown = () => document.querySelector('[role=radio][aria-checked=true] .theme-tile-name')?.textContent;
+    const settle = () => waitFor(() => expect(document.querySelector('.theme-picker')).toBeTruthy()).then(() => new Promise((r) => setTimeout(r, 20)));
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = `#/n/${nb.id}/settings`;
+    await start();
+    await screen.findByRole('radio', { name: 'Papier' });
+
+    // Three quick choices while the first save is slow: the last one is shown,
+    // the middle one is never sent, and the slow answer does not undo the last.
+    hold();
+    fireEvent.click(tile('Succès débloqué'));
+    fireEvent.click(tile('Bulles'));
+    fireEvent.click(tile('Journal de bord'));
+    expect(shown()).toBe('Journal de bord');
+    expect(root.dataset.theme).toBe('mission');
+    release();
+    await waitFor(() => expect(stored()).toBe('mission'));
+    await settle();
+    expect(saves).toEqual(['arcade', 'mission']);
+    expect(shown()).toBe('Journal de bord');
+
+    // A failed save shows the saved theme again, with the error.
+    failing = 1;
+    fireEvent.click(tile('Polaroid'));
+    await screen.findByText("Quelque chose n'a pas fonctionné. Réessayez.");
+    await waitFor(() => expect(shown()).toBe('Journal de bord'));
+    expect(root.dataset.theme).toBe('mission');
+    expect(stored()).toBe('mission');
+
+    // A failure followed by a newer choice: the newer one is still saved.
+    hold();
+    failing = 1;
+    fireEvent.click(tile('Carnet de route'));
+    fireEvent.click(tile('Cahier'));
+    release();
+    await waitFor(() => expect(stored()).toBe('school'));
+    await settle();
+    expect(shown()).toBe('Cahier');
+    expect(screen.queryByText("Quelque chose n'a pas fonctionné. Réessayez.")).toBeNull();
+
+    // After a reload, the saved theme is the one shown.
+    vi.resetModules();
+    await start();
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Cahier' }).getAttribute('aria-checked')).toBe('true'));
+    expect(root.dataset.theme).toBe('school');
+  });
 });

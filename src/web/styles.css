@@ -2148,6 +2148,8 @@ input[type='checkbox'] {
   border: 2px solid #111;
   border-radius: 0;
   background: #fff;
+  /* Black on the white tag, also on the night page whose ink is light. */
+  color: #111;
   font-weight: 700;
 }
 
