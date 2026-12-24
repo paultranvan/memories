@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MediaDTO } from '../../shared/api';
 import { useI18n } from '../i18n';
 import { formatDuration } from '../lib/dates';
 import { mediaUrl, useMediaUrl, useNearViewport } from '../lib/media';
-import { useScrollLock } from '../lib/scroll-lock';
+import { useModal } from '../lib/modal';
 import { Icon, PlayIcon } from './Icon';
 import { ZoomableImage } from './ZoomableImage';
 
@@ -102,18 +103,15 @@ export function PhotoList({ photos }: { photos: MediaDTO[] }) {
   );
 }
 
-/** Full-screen view of one photo; the page behind is locked while it is open. */
+/**
+ * Full-screen view of one photo, modal: rendered at the end of `<body>`, the
+ * rest of the page inert and still behind it while it is open.
+ */
 function Lightbox({ photo, onClose }: { photo: MediaDTO; onClose: () => void }) {
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
-  useScrollLock(ref);
-  // Keyboard focus moves into the dialog, so that keys reach neither the page nor the photo button behind, and comes back on close.
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    ref.current?.focus({ preventScroll: true });
-    return () => previous?.focus({ preventScroll: true });
-  }, []);
-  return (
+  useModal(ref);
+  return createPortal(
     <div ref={ref} className="lightbox" role="dialog" aria-modal="true" tabIndex={-1}>
       <ZoomableImage
         path={`/media/${photo.id}/preview`}
@@ -123,7 +121,8 @@ function Lightbox({ photo, onClose }: { photo: MediaDTO; onClose: () => void }) 
       <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')} onClick={onClose}>
         <Icon name="close" />
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -64,8 +64,9 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
   - `components/ZoomableImage.tsx`: the full-screen photo of `PhotoList`,
     zoomed and panned with Pointer Events and a CSS transform; the arithmetic
     (clamping, zoom around a point) is in `lib/zoom.ts`, pure and unit-tested.
-    Taps and double presses are recognised from pointer events, not from the
-    browser's dblclick. `lib/scroll-lock.ts` keeps the page behind still.
+    Touch taps are recognised from pointer events; mouse double clicks are the
+    browser's dblclick, and a mouse click closes only on the background.
+    `lib/modal.ts` makes the view modal (page behind inert, still, focus kept).
   - `i18n/fr.ts` defines the message keys; `en.ts` must provide the same ones.
 - `android/`: Capacitor project, committed. `npm run android:sync` refreshes it.
   - `app/src/main/java/com/paultranvan/memories/ShareTargetPlugin.java`: the

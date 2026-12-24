@@ -86,3 +86,10 @@ export function toggleZoom(view: View, at: Point, box: Size, image: Size): View 
   // Bring the tapped point to the centre of the box, as far as the edges allow.
   return clampView({ ...zoomed, x: zoomed.x + box.width / 2 - at.x, y: zoomed.y + box.height / 2 - at.y }, box, image);
 }
+
+/** Whether a point of the box falls on the image as it is shown (fitted, then transformed). */
+export function isOnImage(view: View, at: Point, box: Size, image: Size): boolean {
+  const left = view.x + ((box.width - image.width) / 2) * view.scale;
+  const top = view.y + ((box.height - image.height) / 2) * view.scale;
+  return at.x >= left && at.x <= left + image.width * view.scale && at.y >= top && at.y <= top + image.height * view.scale;
+}

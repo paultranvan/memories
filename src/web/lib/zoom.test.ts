@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clampView, FITTED, fittedSize, MAX_SCALE, panBy, pinch, toggleZoom, zoomAt } from './zoom';
+import { clampView, FITTED, fittedSize, isOnImage, MAX_SCALE, panBy, pinch, toggleZoom, zoomAt } from './zoom';
 
 const box = { width: 400, height: 800 };
 // A landscape photo fitted in a portrait screen: 400 x 300, centred (250 px above and below).
@@ -44,5 +44,14 @@ describe('zoom arithmetic', () => {
     expect(zoomed.x).toBe(200 - 300 * 2.5);
     expect(toggleZoom(FITTED, { x: 380, y: 400 }, box, image).x).toBe(400 - 400 * 2.5);
     expect(toggleZoom(zoomed, { x: 0, y: 0 }, box, image)).toEqual(FITTED);
+  });
+
+  it('tells a point on the image from one on the background around it', () => {
+    expect(isOnImage(FITTED, { x: 200, y: 400 }, box, image)).toBe(true);
+    expect(isOnImage(FITTED, { x: 200, y: 100 }, box, image)).toBe(false);
+    // At 2x, centred vertically, the image spans y 100 to 700.
+    const zoomed = clampView({ scale: 2, x: -200, y: 0 }, box, image);
+    expect(isOnImage(zoomed, { x: 200, y: 150 }, box, image)).toBe(true);
+    expect(isOnImage(zoomed, { x: 200, y: 50 }, box, image)).toBe(false);
   });
 });

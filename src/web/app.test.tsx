@@ -706,34 +706,37 @@ describe('push notifications', () => {
     const down = (type: string, id = 1, x = 200, y = 400) => fireEvent.pointerDown(area(), at(type, id, x, y));
     const move = (type: string, id: number, x: number, y: number) => fireEvent.pointerMove(area(), at(type, id, x, y));
     const up = (type: string, id = 1, x = 200, y = 400) => fireEvent.pointerUp(area(), at(type, id, x, y));
-    const mouseClick = (detail: number) => fireEvent.click(area(), { detail, clientX: 200, clientY: 400 });
+    const mouseClick = (detail: number, x = 200, y = 400) => fireEvent.click(area(), { detail, clientX: x, clientY: y });
+    const mouseDouble = (x = 200, y = 400) => fireEvent.doubleClick(area(), { detail: 2, clientX: x, clientY: y });
 
-    // A mouse double click as a browser sends it: two presses with their clicks, then dblclick.
+    // A mouse double click as a browser sends it, on a platform with a slow double-click time: the
+    // second press 700 ms after the first. A click on the photo never closes, so it is not lost.
     down('mouse');
     up('mouse');
     mouseClick(1);
-    await wait(200);
+    await wait(700);
+    expect(dialog()).not.toBeNull();
     down('mouse');
     up('mouse');
     mouseClick(2);
-    fireEvent.doubleClick(area(), { detail: 2, clientX: 200, clientY: 400 });
+    mouseDouble();
     expect(scale()).toBe(2.5);
     await wait(1000);
     expect(dialog()).not.toBeNull();
-    // The same again returns to the fitted size, and still does not close.
+    // Zoomed, the same slow double click returns to the fitted size.
     down('mouse');
     up('mouse');
     mouseClick(1);
-    await wait(200);
+    await wait(700);
     down('mouse');
     up('mouse');
     mouseClick(2);
-    fireEvent.doubleClick(area(), { detail: 2 });
+    mouseDouble();
     expect(scale()).toBe(1);
     await wait(1000);
     expect(dialog()).not.toBeNull();
 
-    // A second press begun in time but released after the first one's close deadline is still a double click.
+    // A second press held across what used to be the close deadline is still a double click.
     down('mouse');
     up('mouse');
     mouseClick(1);
@@ -743,7 +746,7 @@ describe('push notifications', () => {
     expect(dialog()).not.toBeNull();
     up('mouse');
     mouseClick(2);
-    fireEvent.doubleClick(area(), { detail: 2 });
+    mouseDouble();
     expect(scale()).toBe(2.5);
     await wait(1000);
     expect(dialog()).not.toBeNull();
@@ -791,25 +794,40 @@ describe('push notifications', () => {
     expect(dialog()).not.toBeNull();
     expect(scale()).toBeCloseTo(2);
 
-    // A drag at the fitted size is no tap either.
-    fireEvent.doubleClick(area());
-    await wait(1000);
-    expect(scale()).toBe(1);
-    down('mouse', 1, 200, 400);
-    move('mouse', 1, 260, 400);
-    up('mouse', 1, 260, 400);
-    mouseClick(1);
-    await wait(1000);
-    expect(dialog()).not.toBeNull();
-
-    // A single click at the fitted size closes once the double-click time is over, not before.
-    down('mouse');
-    up('mouse');
-    mouseClick(1);
-    await wait(450);
-    expect(dialog()).not.toBeNull();
+    // Back to the fitted size once the touch gesture is over.
     await wait(100);
+    mouseDouble();
+    expect(scale()).toBe(1);
+
+    // A mouse drag over the background is no click.
+    down('mouse', 1, 200, 100);
+    move('mouse', 1, 260, 100);
+    up('mouse', 1, 260, 100);
+    mouseClick(1, 260, 100);
+    await wait(1000);
+    expect(dialog()).not.toBeNull();
+    // Zoomed, a click on the background does not close either.
+    mouseDouble();
+    expect(scale()).toBe(2.5);
+    mouseClick(1, 200, 10);
+    expect(dialog()).not.toBeNull();
+    mouseDouble();
+    expect(scale()).toBe(1);
+    // At the fitted size, a click on the photo keeps the view, a click on the background closes it at once.
+    mouseClick(1, 200, 400);
+    await wait(2000);
+    expect(dialog()).not.toBeNull();
+    mouseClick(1, 200, 100);
     expect(dialog()).toBeNull();
+
+    // A single touch tap at the fitted size closes once the double-tap time is over, not before.
+    vi.useRealTimers();
+    await open(0);
+    down('touch');
+    up('touch');
+    await new Promise((r) => setTimeout(r, 150));
+    expect(dialog()).not.toBeNull();
+    await waitFor(() => expect(dialog()).toBeNull());
   });
 
   it('locks the page behind the full-screen view, over the close button too, and unlocks it however the view goes', async () => {
@@ -819,10 +837,22 @@ describe('push notifications', () => {
 
     await open(0);
     expect(locked()).toBe(true);
-    // Keys go to the dialog, not to the page or the photo button behind.
+    // Keys go to the dialog, not to the page or the photo button behind, which is inert.
     expect(document.activeElement).toBe(dialog());
-    // A wheel or trackpad pinch over the close button neither reaches the page nor zooms the photo.
+    expect(document.getElementById('root')!.hasAttribute('inert')).toBe(true);
+    // Tab and Shift+Tab stay inside the dialog, on its only control.
     const close = screen.getByRole('button', { name: 'Fermer' });
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    // Focus that left anyway is brought back by the next Tab.
+    document.querySelector<HTMLElement>('.photo-open')!.focus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    // A wheel or trackpad pinch over the close button neither reaches the page nor zooms the photo.
     expect(fireEvent.wheel(close, { deltaY: 120 })).toBe(false);
     expect(fireEvent.wheel(close, { deltaY: -40, ctrlKey: true })).toBe(false);
     expect(scale()).toBe(1);
@@ -833,6 +863,7 @@ describe('push notifications', () => {
     fireEvent.click(close);
     await waitFor(() => expect(dialog()).toBeNull());
     expect(locked()).toBe(false);
+    expect(document.getElementById('root')!.hasAttribute('inert')).toBe(false);
     expect(document.activeElement).toBe(document.querySelectorAll('.photo-open')[0]);
     await open(1);
     expect(locked()).toBe(true);

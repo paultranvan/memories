@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { FITTED, fittedSize, panBy, pinch, toggleZoom, zoomAt, type Point, type Size, type View } from '../lib/zoom';
+import { FITTED, fittedSize, isOnImage, panBy, pinch, toggleZoom, zoomAt, type Point, type Size, type View } from '../lib/zoom';
 import { AuthedImage } from './Media';
 
 /**
- * Time within which a second press makes a double tap (touch, pen) or a double
- * click (mouse), and a single tap waits before closing. Taps are recognised
- * here from pointer events, not from the browser's dblclick, whose timing is
- * the platform's and cannot be read: a double press is never taken for a
- * single one. 500 ms is the usual default double-click time on desktops.
+ * Touch and pen taps are recognised here: browsers do not reliably send
+ * dblclick for them, and a single tap at the fitted size closes the view once
+ * this time has passed with no second press.
  */
-const DOUBLE_PRESS_MS = { touch: 300, mouse: 500 } as const;
+const DOUBLE_TAP_MS = 300;
 /** Distance a pointer may move and still count as a tap. */
 const TAP_SLOP = 10;
-/** A click or dblclick this soon after a pointer release belongs to that pointer gesture, already handled. */
-const POINTER_CLICK_MS = 1000;
-
-const pressWindow = (pointerType: string) => (pointerType === 'mouse' ? DOUBLE_PRESS_MS.mouse : DOUBLE_PRESS_MS.touch);
+/** A click or dblclick this soon after a touch or pen release comes from it, and was handled on release. */
+const TOUCH_CLICK_MS = 1000;
 
 interface Pinch {
   start: View;
@@ -24,9 +20,13 @@ interface Pinch {
 }
 
 /**
- * A protected photo that can be zoomed (pinch, double tap, wheel) and panned
- * when zoomed. `onDismiss` is called on a single tap at the fitted size, once
- * it is clear the tap is not the first of a double tap.
+ * A protected photo that can be zoomed (pinch, double tap or double click,
+ * wheel) and panned when zoomed. `onDismiss` is called on a single tap at the
+ * fitted size:
+ * - touch or pen: anywhere, once it is clear the tap is not the first of a double tap;
+ * - mouse: on the background around the photo only, at once. A click on the
+ *   photo never closes, so the browser's own dblclick, with the platform's
+ *   double-click time whatever it is, always reaches the photo.
  */
 export function ZoomableImage({ path, natural, onDismiss }: { path: string; natural: Size | null; onDismiss: () => void }) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -41,10 +41,10 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
   const downAt = useRef<Point | null>(null);
   // The current gesture is not a tap: it moved, or a second finger came.
   const moved = useRef(false);
-  // The current press started soon enough after a tap to make a double press.
-  const secondPress = useRef(false);
+  // The current touch press started soon enough after a tap to make a double tap.
+  const secondTap = useRef(false);
   const lastTap = useRef<{ time: number; at: Point } | null>(null);
-  const lastPointerUp = useRef(-Infinity);
+  const lastTouchUp = useRef(-Infinity);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const cancelClose = () => {
@@ -90,15 +90,6 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
     };
   }
 
-  function scheduleClose(delay: number) {
-    cancelClose();
-    if (viewRef.current.scale > 1) return;
-    closeTimer.current = setTimeout(() => {
-      closeTimer.current = null;
-      if (viewRef.current.scale <= 1 && pointers.current.size === 0) dismissRef.current();
-    }, delay);
-  }
-
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const { origin } = geometry();
@@ -116,11 +107,11 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
       const last = lastTap.current;
       downAt.current = at;
       moved.current = false;
-      secondPress.current =
-        !!last && now - last.time < pressWindow(e.pointerType) && Math.hypot(at.x - last.at.x, at.y - last.at.y) < TAP_SLOP * 3;
+      secondTap.current =
+        e.pointerType !== 'mouse' && !!last && now - last.time < DOUBLE_TAP_MS && Math.hypot(at.x - last.at.x, at.y - last.at.y) < TAP_SLOP * 3;
     } else if (pointers.current.size === 2) {
       moved.current = true;
-      secondPress.current = false;
+      secondTap.current = false;
       startPinch();
     }
   }
@@ -160,34 +151,44 @@ export function ZoomableImage({ path, natural, onDismiss }: { path: string; natu
       return;
     }
     pinchRef.current = null;
+    // A mouse press is settled by the click and dblclick that follow it.
+    if (e.pointerType === 'mouse') return;
     const now = Date.now();
-    lastPointerUp.current = now;
+    lastTouchUp.current = now;
     if (e.type !== 'pointerup' || moved.current) {
       lastTap.current = null;
       return;
     }
-    if (secondPress.current) {
+    if (secondTap.current) {
       lastTap.current = null;
-      secondPress.current = false;
+      secondTap.current = false;
       toggleAt(e);
       return;
     }
     lastTap.current = { time: now, at: { x: e.clientX, y: e.clientY } };
-    scheduleClose(pressWindow(e.pointerType));
+    if (viewRef.current.scale > 1) return;
+    closeTimer.current = setTimeout(() => {
+      closeTimer.current = null;
+      if (viewRef.current.scale <= 1 && pointers.current.size === 0) dismissRef.current();
+    }, DOUBLE_TAP_MS);
   }
 
-  // Clicks and double clicks with no pointer events before them (assistive
-  // technologies, scripts); those of a pointer were handled on release.
-  const fromPointer = () => Date.now() - lastPointerUp.current < POINTER_CLICK_MS;
+  const fromTouch = () => Date.now() - lastTouchUp.current < TOUCH_CLICK_MS;
 
+  // Mouse clicks, and clicks with no pointer before them (keyboard, assistive technologies).
   function onClick(e: ReactMouseEvent<HTMLDivElement>) {
     e.stopPropagation();
-    if (!fromPointer()) scheduleClose(DOUBLE_PRESS_MS.touch);
+    // A touch tap was handled on release; a drag is no click; the second click of a double click is no single one.
+    const dragged = moved.current;
+    moved.current = false; // the click ends the gesture
+    if (fromTouch() || dragged || e.detail > 1) return;
+    const { box, image, origin } = geometry();
+    if (viewRef.current.scale <= 1 && !isOnImage(viewRef.current, local(e, origin), box, image)) dismissRef.current();
   }
 
   function onDoubleClick(e: ReactMouseEvent<HTMLDivElement>) {
     e.stopPropagation();
-    if (!fromPointer()) toggleAt(e);
+    if (!fromTouch()) toggleAt(e);
   }
 
   // React's wheel listeners are passive: the page zoom of a trackpad pinch can only be prevented natively.
