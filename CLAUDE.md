@@ -64,6 +64,8 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
   - `components/ZoomableImage.tsx`: the full-screen photo of `PhotoList`,
     zoomed and panned with Pointer Events and a CSS transform; the arithmetic
     (clamping, zoom around a point) is in `lib/zoom.ts`, pure and unit-tested.
+    Taps and double presses are recognised from pointer events, not from the
+    browser's dblclick. `lib/scroll-lock.ts` keeps the page behind still.
   - `i18n/fr.ts` defines the message keys; `en.ts` must provide the same ones.
 - `android/`: Capacitor project, committed. `npm run android:sync` refreshes it.
   - `app/src/main/java/com/paultranvan/memories/ShareTargetPlugin.java`: the

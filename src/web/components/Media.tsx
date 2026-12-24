@@ -3,6 +3,7 @@ import type { MediaDTO } from '../../shared/api';
 import { useI18n } from '../i18n';
 import { formatDuration } from '../lib/dates';
 import { mediaUrl, useMediaUrl, useNearViewport } from '../lib/media';
+import { useScrollLock } from '../lib/scroll-lock';
 import { Icon, PlayIcon } from './Icon';
 import { ZoomableImage } from './ZoomableImage';
 
@@ -96,20 +97,33 @@ export function PhotoList({ photos }: { photos: MediaDTO[] }) {
           </figure>
         ))}
       </div>
-      {open && (
-        <div className="lightbox" role="dialog" aria-modal="true">
-          <ZoomableImage
-            key={open.id}
-            path={`/media/${open.id}/preview`}
-            natural={open.width && open.height ? { width: open.width, height: open.height } : null}
-            onDismiss={() => setOpen(null)}
-          />
-          <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')} onClick={() => setOpen(null)}>
-            <Icon name="close" />
-          </button>
-        </div>
-      )}
+      {open && <Lightbox key={open.id} photo={open} onClose={() => setOpen(null)} />}
     </>
+  );
+}
+
+/** Full-screen view of one photo; the page behind is locked while it is open. */
+function Lightbox({ photo, onClose }: { photo: MediaDTO; onClose: () => void }) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  useScrollLock(ref);
+  // Keyboard focus moves into the dialog, so that keys reach neither the page nor the photo button behind, and comes back on close.
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ref.current?.focus({ preventScroll: true });
+    return () => previous?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={ref} className="lightbox" role="dialog" aria-modal="true" tabIndex={-1}>
+      <ZoomableImage
+        path={`/media/${photo.id}/preview`}
+        natural={photo.width && photo.height ? { width: photo.width, height: photo.height } : null}
+        onDismiss={onClose}
+      />
+      <button type="button" className="icon-button lightbox-close" aria-label={t('common.close')} onClick={onClose}>
+        <Icon name="close" />
+      </button>
+    </div>
   );
 }
 

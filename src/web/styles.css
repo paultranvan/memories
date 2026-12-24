@@ -944,13 +944,16 @@ input[type='checkbox'] {
   background: rgb(0 0 0 / 94%);
   cursor: zoom-out;
   overscroll-behavior: contain;
+  /* Over the whole dialog, close button included: the page behind neither scrolls nor zooms. */
+  touch-action: none;
+  outline: none;
 }
 
 .lightbox .authed-image {
   background: none;
 }
 
-/* The page behind must neither scroll nor zoom: gestures are handled in script. */
+/* Gestures are handled in script (touch-action is also set on .lightbox). */
 .zoomable {
   position: absolute;
   inset: 0;
