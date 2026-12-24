@@ -76,7 +76,7 @@ export function NotebookSettings() {
     savingTheme.current = true;
     try {
       while (wantedTheme.current && wantedTheme.current !== savedTheme.current) {
-        const target = wantedTheme.current;
+        const target: NotebookTheme = wantedTheme.current;
         try {
           const nb = await api.setNotebookTheme(id, target);
           savedTheme.current = nb.theme;
