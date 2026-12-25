@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's accent (the accent of src/web/styles.css), tinting push notifications. -->
+    <color name="notification_accent">#B9502F</color>
+    <!-- The app's paper, behind the icon on the Android 12+ splash screen. -->
+    <color name="splash_background">#F6F1E7</color>
+</resources>
