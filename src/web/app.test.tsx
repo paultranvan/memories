@@ -1328,4 +1328,42 @@ describe('notebook themes', () => {
     expect(root.dataset.theme).toBe('mission');
     expect(stored()).toEqual({ name: 'Lou et Max', theme: 'mission' });
   });
+
+  it('opens a notebook from a server older than themes, or with a theme it does not know, in paper', async () => {
+    const alex = await t.register('alex');
+    const nb = (await (await t.call('POST', '/api/notebooks', { token: alex.token, body: { name: 'Lou' } })).json()) as { id: string };
+    await t.call('POST', `/api/notebooks/${nb.id}/memories`, {
+      token: alex.token,
+      body: { kind: 'first_time', title: 'Premiers pas', occurredOn: '2026-05-02' },
+    });
+    const root = document.documentElement;
+    onTestFinished(() => {
+      delete root.dataset.theme;
+    });
+    // The notebooks as the server answers them: first without the theme fields, then with a theme from the future.
+    let theme: unknown;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await route(input, init);
+      if (!res.ok || !/\/api\/notebooks(\/[^/?]+)?$/.test(new URL(String(input), 'http://x').pathname)) return res;
+      const strip = (n: Record<string, unknown>) => {
+        const { theme: _theme, firstOccurredOn: _first, ...rest } = n;
+        return theme === undefined ? rest : { ...rest, theme };
+      };
+      const body = (await res.json()) as Record<string, unknown> | Record<string, unknown>[];
+      return Response.json(Array.isArray(body) ? body.map(strip) : strip(body), { status: res.status });
+    });
+
+    localStorage.setItem('memories.token', alex.token);
+    window.location.hash = '#/';
+    await start();
+    fireEvent.click(await screen.findByRole('link', { name: /Lou/ }));
+    await screen.findByText('Premiers pas');
+    expect(root.dataset.theme).toBeUndefined();
+
+    theme = 'aurora';
+    await click('Retour');
+    fireEvent.click(await screen.findByRole('link', { name: /Lou/ }));
+    await screen.findByText('Premiers pas');
+    expect(root.dataset.theme).toBeUndefined();
+  });
 });

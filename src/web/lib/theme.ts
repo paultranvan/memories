@@ -4,7 +4,7 @@
 // subset only: the interface is French or English.
 
 import { useLayoutEffect, useSyncExternalStore } from 'react';
-import type { NotebookSummary, NotebookTheme } from '../../shared/api';
+import { NOTEBOOK_THEMES, type NotebookSummary, type NotebookTheme } from '../../shared/api';
 import { api } from '../api';
 import { useI18n, type Translate } from '../i18n';
 import { fr, type MessageKey } from '../i18n/fr';
@@ -63,8 +63,16 @@ function apply(next: ActiveTheme): void {
 // once, without waiting for the notebook to load again.
 const known = new Map<string, ActiveTheme>();
 
+/**
+ * The theme to show for what the server sent: a server older than themes sends
+ * none, a newer one may send a theme this app does not know. Both show as paper.
+ */
+function knownTheme(value: unknown): NotebookTheme {
+  return (NOTEBOOK_THEMES as readonly unknown[]).includes(value) ? (value as NotebookTheme) : 'paper';
+}
+
 export function rememberNotebooks(notebooks: ThemeSource[]): void {
-  for (const nb of notebooks) known.set(nb.id, { theme: nb.theme, startedOn: nb.firstOccurredOn });
+  for (const nb of notebooks) known.set(nb.id, { theme: knownTheme(nb.theme), startedOn: nb.firstOccurredOn ?? null });
 }
 
 /**
