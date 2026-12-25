@@ -19,7 +19,8 @@
     "lint": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.json",
     "android:sync": "vite build && cap sync android",
     "seed:demo": "node scripts/seed-demo.mjs",
-    "media:prune": "node --env-file-if-exists=.env dist/server/prune-originals.js"
+    "media:prune": "node --env-file-if-exists=.env dist/server/prune-originals.js",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@fontsource-variable/caveat": "^5.3.1",

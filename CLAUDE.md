@@ -81,6 +81,14 @@ Single test: `npx vitest run src/server/app.test.ts -t "<pattern>"`.
     only, never copies, and refuses non-`content://` URIs and the app's own
     providers.
 
+- `scripts/icons.mjs` (`npm run icons`): the app's icon, a box of old photos,
+  drawn once as constants, and every image made from it: `public/icon.svg`,
+  the Android launcher icons (square, round, adaptive foreground, monochrome
+  layer for themed icons), the notification icon `ic_stat_memories` and the
+  splash images, all under `android/app/src/main/res/`. The outputs are
+  committed; change the drawing in the script and run it again, never edit
+  them by hand.
+
 ## Conventions
 
 - Errors are `ApiError(status, code)`; the client maps `code` to a message
